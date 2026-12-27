@@ -15,7 +15,8 @@ from ..core.config import get_settings
 
 @lru_cache
 def get_engine():
-    return create_engine(get_settings().app_db_url, pool_pre_ping=True, pool_size=15, max_overflow=15)
+    return create_engine(get_settings().app_db_url, pool_pre_ping=True, pool_size=get_settings().db_pool, max_overflow=get_settings().db_pool,
+                         hide_parameters=True)  # error messages and logs never show the values of a statement
 
 
 @lru_cache

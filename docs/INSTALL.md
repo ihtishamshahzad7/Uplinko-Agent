@@ -12,8 +12,8 @@ Replace `YOUR-ACCOUNT` with your GitHub name in the commands below. It is the on
 cd "PATH\TO\Uplinko agent"
 git init -b main
 git add .
-git commit -m "Uplinko Agent 1.2.0"
-git tag v1.2.0
+git commit -m "Uplinko Agent 1.3.1"
+git tag v1.3.1
 git remote add origin https://github.com/YOUR-ACCOUNT/uplinko-agent.git
 git push -u origin main --tags
 ```
@@ -26,7 +26,7 @@ Optional automatic tests: if `.github/workflows/ci.yml` is in the folder, GitHub
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone --branch v1.2.0 https://github.com/YOUR-ACCOUNT/uplinko-agent.git
+git clone --branch v1.3.1 https://github.com/YOUR-ACCOUNT/uplinko-agent.git
 cd uplinko-agent
 sudo bash install.sh
 ```

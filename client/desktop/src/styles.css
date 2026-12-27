@@ -1,0 +1,6 @@
+@import "tailwindcss" source(".");
+@source "../../web/src";
+@import "@xyflow/react/dist/style.css" layer(base);
+@import "../../web/src/theme.css";
+body { user-select: none; cursor: default; }
+main, dialog, input, textarea, pre, .select-text { user-select: text; }

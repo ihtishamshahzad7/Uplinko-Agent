@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..core.redact import redact
 from ..models import Client, Group, Location, NetworkDevice
 from ..transmission import service
 from ..transmission.drafts import UNKNOWN_HOP, HopDraft, Issue, PathDraft, TransmissionDraft
@@ -86,6 +87,7 @@ def _path(p: AIPath | None) -> PathDraft:
 
 
 def extract(db: Session, group: Group, text: str) -> dict:
+    text = redact(text)
     def names(model, limit):
         return list(db.scalars(select(model.name).where(model.group_id == group.id).order_by(model.name).limit(limit)))
     context = {"known_devices": names(NetworkDevice, 150), "known_locations": names(Location, 50), "known_clients": names(Client, 150)}

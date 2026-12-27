@@ -108,6 +108,7 @@ class User(Stamped, Base):
     tenant: Mapped[Tenant | None] = relationship(lazy="select")  # loaded only after the session scope is set
     memberships: Mapped[list["GroupMembership"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
     visible_groups = frozenset()  # filled for each request by auth.deps
+    seen = None                   # position in the change history that the client had read, if it says so
 
 
 class UserSession(Stamped, Base):
@@ -116,6 +117,19 @@ class UserSession(Stamped, Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime]
     client_ip: Mapped[str] = mapped_column(String(64), default="")
+
+
+class RequestKey(Base):
+    """Answers to requests that carried an Idempotency-Key, kept for a day. Only the server itself reads this table."""
+    __tablename__ = "request_keys"
+    __table_args__ = (UniqueConstraint("user_id", "key"), Index("ix_request_keys_created_at", "created_at"))
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    key: Mapped[str] = mapped_column(String(80))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    status: Mapped[int | None]                       # empty = still being processed
+    response: Mapped[Any | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=now)
 
 
 class Group(Stamped, Base):

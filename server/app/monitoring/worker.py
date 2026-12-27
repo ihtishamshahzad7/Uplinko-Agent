@@ -20,6 +20,7 @@ from ..checks.service import run_check
 from ..connectors.base import AuthError, ConnectorError, FingerprintMismatch
 from ..core import runtime
 from ..core.config import get_settings
+from ..core.redact import setup_logging
 from ..database.session import system_session
 from ..discovery.collector import build_target, config_for, store
 from ..integrations import librenms
@@ -508,7 +509,7 @@ def heartbeat(db: Session) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    setup_logging()
     logging.getLogger("paramiko").setLevel(logging.CRITICAL)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())

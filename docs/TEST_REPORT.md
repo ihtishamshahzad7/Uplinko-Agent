@@ -1,12 +1,34 @@
-# Test report, 1.2.0
+# Test report, 1.3.1
 
 Date: 2026-12-27
+
+Version 1.3.1 corrects four faults. For it, all automated tests, the upgrade of an installed 1.2.0 (the code published on GitHub) with data, and the tests of the next section were run. The other installation and protocol tests below were done with 1.2.0 and not repeated. The Windows program has its own report: [CLIENT_TEST_REPORT.md](CLIENT_TEST_REPORT.md).
+
+## The four corrections
+
+"Installed server" is a complete installation with Docker, nginx and TLS in an Ubuntu 24.04 system container, used through its HTTPS port. The AI model there is a **stand-in** that needs 2 seconds for each answer; speech is a **mock**.
+
+| Test | Where | Result |
+|---|---|---|
+| Upgrade 1.2.0 to 1.3.1: backup made and restored for comparison first (54 tables, 174 rows, files by checksum) | installed server | passed |
+| `redact-secrets` finds the planted passwords in 3 accounts (3 notes, 3 documents, 3 audit entries), then cleans them; same rows, same file checksums; originals readable under Secrets | installed server | passed |
+| Planted passwords in the text of a full database dump (not the uploaded files, which stay unchanged), in all container logs, the installation log, the journal and the nginx log | installed server | 0 found |
+| Secrets in uploads, questions, chat history, voice text and onboarding reach neither prompt, search, history, log nor error message | automated | passed |
+| Cleaning that would lose a row or change a file is rolled back completely | automated | passed |
+| Spoken password: removed, warned, recording deleted even if recordings are kept | automated, **mock** speech | passed |
+| Save from chat: confirmed only after reading back; database down, refused write and missing row are reported as not saved | automated | passed |
+| 44 questions at once from two accounts: worst page of another user | installed server | 24 ms (21 ms idle) |
+| Same: a third user's question | installed server | answered after 5.5 s; 38 of 44 questions of the flood refused with 429 |
+| AI container stopped: AI answers 503 with a clear text, pages work, monitoring runs | installed server | passed |
+| Restore of a backup made after the cleaning | installed server | passed |
+
+Two faults were found by these tests and corrected before the release: search words were still written to the access logs of the API and of nginx. Both now have a regression test.
 
 ## Automated tests
 
 | Suite | Result |
 |---|---|
-| Server (`pytest`, real PostgreSQL 16, real Net-SNMP, OpenSSL, Unbound and chrony, **simulated** routers and switches, **mock** AI) | 243 passed, none skipped |
+| Server (`pytest`, real PostgreSQL 16, real Net-SNMP, OpenSSL, Unbound and chrony, **simulated** routers and switches, **mock** AI) | 444 passed, none skipped |
 | Web pages (`vitest`, **mock** server) | 21 passed |
 | Ruff, ShellCheck, TypeScript | no findings |
 | `npm audit`, `pip-audit` | no known vulnerabilities |
@@ -117,8 +139,10 @@ No real network hardware was used. Model `small` is the starting value for speec
 - The end-to-end test needs a MikroTik on the path and a LAN test address. It does not prove which path carried the ping.
 - Links between devices are confirmed only if LLDP, CDP or MNDP is enabled.
 - Two sites with the same LAN range cannot share one WireGuard interface.
-- Documents: up to 10 MB each. Text inside PDF and Word files is not searched.
+- Documents: up to 10 MB each. Text in scanned pictures is not read.
 - Two accounts with the same private address range: the server can reach only one of them at a time by that address. Give such clients different ranges or a NAT.
+- Detection of secrets works with patterns; see SECURITY.md.
+- Uploaded files are stored unchanged, also if they contain secrets.
 - No second factor at sign-in.
 - TLS checks do not test STARTTLS services (mail on 25 or 587) or certificate revocation.
 - VSOL OLTs: standard SNMP values only. Huawei OLT ports and ONTs: SNMP only.

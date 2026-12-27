@@ -74,3 +74,5 @@ Audit of the preview build against the Server V1 specification, and what was don
 | LibreNMS | optional, over its API |
 | NetBox | data model studied, product not installed |
 | RouterOS-api | evaluated, not used: the small in-house client can send only listed read commands and also works with RouterOS 6 |
+
+The Windows program has its own matrix: [CLIENT_API_MATRIX.md](CLIENT_API_MATRIX.md).

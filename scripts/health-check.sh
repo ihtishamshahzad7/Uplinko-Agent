@@ -6,7 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need_root; need_install
 bad=0
 fail() { printf '    FAIL %s\n' "$*"; bad=1; }
-services=(db api worker web ollama); [[ -z $(setting SYSLOG_PORT) ]] || services+=(syslog)
+services=(db api ai worker web ollama); [[ -z $(setting SYSLOG_PORT) ]] || services+=(syslog)
 for s in "${services[@]}"; do
   id=$(compose ps -q "$s" 2>/dev/null)
   st=$([[ -n $id ]] && docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" || echo "not running")

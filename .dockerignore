@@ -6,3 +6,5 @@
 **/.venv
 **/*.env
 docs
+client/desktop
+**/target

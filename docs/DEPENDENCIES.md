@@ -20,6 +20,7 @@ Direct dependencies with the version that was tested. All transitive packages ar
 | [psycopg](https://psycopg.org/) | 3.3.11 | LGPL-3.0-only | PostgreSQL driver |
 | [pydantic](https://github.com/pydantic/pydantic) | 2.14.4 | MIT | Input validation |
 | [pydantic-settings](https://github.com/pydantic/pydantic-settings) | 2.16.4 | MIT | Settings |
+| [pypdf](https://github.com/py-pdf/pypdf) | 7.4.2 | BSD-3-Clause | Text of PDF documents |
 | [pysnmp](https://pysnmp.com) | 7.1.38 | BSD-2-Clause | SNMP |
 | [python-multipart](https://github.com/Kludex/python-multipart) | 0.0.37 | Apache-2.0 | File uploads |
 | [SQLAlchemy](https://www.sqlalchemy.org) | 2.1.10 | MIT | Database access |
@@ -44,6 +45,33 @@ Direct dependencies with the version that was tested. All transitive packages ar
 | typescript | 7.1.2 | Apache-2.0 | Build |
 | vite | 8.4.6 | MIT | Build |
 | vitest | 5.1.2 | MIT | Tests |
+
+## Windows program (npm, in addition to the web client's packages)
+
+| Package | Version | License | Used for |
+|---|---|---|---|
+| @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | Calls to the Rust part |
+| @tauri-apps/cli | 2.13.1 | Apache-2.0 OR MIT | Build |
+
+## Windows program (Rust)
+
+All crates are pinned in `client/desktop/src-tauri/Cargo.lock`.
+
+| Crate | Version | License | Used for |
+|---|---|---|---|
+| [keyring](https://github.com/hwchen/keyring-rs.git) | 3.6.3 | MIT OR Apache-2.0 | Windows Credential Manager |
+| [reqwest](https://github.com/seanmonstar/reqwest) | 0.13.5 | MIT OR Apache-2.0 | HTTPS requests |
+| [ring](https://github.com/briansmith/ring) | 0.17.14 | Apache-2.0 AND ISC | Fingerprint |
+| [rustls](https://github.com/rustls/rustls) | 0.23.49 | Apache-2.0 OR ISC OR MIT | TLS |
+| [rustls-platform-verifier](https://github.com/rustls/rustls-platform-verifier) | 0.7.1 | MIT OR Apache-2.0 | Certificate check of Windows |
+| [serde](https://github.com/serde-rs/serde) | 1.0.230 | MIT OR Apache-2.0 | Data formats |
+| [serde_json](https://github.com/serde-rs/json) | 1.0.157 | MIT OR Apache-2.0 | Data formats |
+| [tauri](https://github.com/tauri-apps/tauri) | 2.13.1 | Apache-2.0 OR MIT | Window, commands, installer |
+| [tauri-build](https://github.com/tauri-apps/tauri) | 2.8.1 | Apache-2.0 OR MIT | Build |
+| [tauri-plugin-dialog](https://github.com/tauri-apps/plugins-workspace) | 2.9.0 | Apache-2.0 OR MIT | Save dialog |
+| [tauri-plugin-single-instance](https://github.com/tauri-apps/plugins-workspace) | 2.5.5 | Apache-2.0 OR MIT | One running program |
+| [time](https://github.com/time-rs/time) | 0.3.55 | MIT OR Apache-2.0 | Dates |
+| [x509-parser](https://github.com/rusticata/x509-parser.git) | 0.18.1 | MIT OR Apache-2.0 | Shows the certificate |
 
 ## Container images and models
 

@@ -14,7 +14,10 @@
 - Service checks connect to exactly the approved address that was found, so a changed DNS answer cannot redirect them. The server's own database, AI and web containers cannot be reached by a check, even if a wide network is approved.
 - Telnet needs an isolated network and an approval for each device, both from an administrator.
 - Log messages are kept only from known devices; passwords in them are removed.
-- The AI has 27 typed, audited, read-only tools. It has no SQL, shell or device access, and it never sees credentials or keys.
+- The AI has 27 typed, audited, read-only tools. It has no SQL, shell or device access, and it never sees stored credentials or keys. Before any text goes to the model, the search, a chat history or a log, passwords, keys, SNMP communities and tokens are taken out of it (`core/redact.py`).
+- **Limits of this detection:** it works with patterns. It recognises the usual forms of MikroTik, Cisco, Huawei and SNMP configurations, "password is …" and similar sentences, also in Roman Urdu. A password that nothing announces ("use Falcon77 there") cannot be recognised. The uploaded file itself is stored unchanged, and a note keeps what you type into it. So upload configurations without secrets (`/export hide-sensitive` on RouterOS 6, plain `/export` on RouterOS 7).
+- Texts stored before 1.3.1 stay as they are until you run `sudo uplinko-agent redact-secrets --apply`. Older backups still contain them: change every password that was exposed.
+- If a recording contains a spoken password, the recording is deleted, the text is cleaned and the user is warned.
 - WireGuard private and preshared keys: configuration files are parsed in the browser and secrets are dropped there. The host's status reader removes them before writing.
 - Containers run without capabilities where possible, with a read-only file system, as a normal user (api, worker). The database and Ollama have no published port.
 - Backups are encrypted with AES-256.

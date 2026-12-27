@@ -61,10 +61,11 @@ function PathLine(p: EdgeProps<PathEdge>) {
   );
 }
 
+export type Picked = { node?: TopoNode; edge?: TopoEdge };
 const nodeTypes = { dev: DeviceNode }, edgeTypes = { path: PathLine };
 
-export function TopologyView({ data, height = 420, search = "", show = "both" }: { data: Topology; height?: number; search?: string; show?: "both" | "primary" | "backup" }) {
-  const [picked, setPicked] = useState<{ node?: TopoNode; edge?: TopoEdge }>({});
+export function TopologyView({ data, height = 420, search = "", show = "both", wheel = false, onPick }: { data: Topology; height?: number; search?: string; show?: "both" | "primary" | "backup"; wheel?: boolean; onPick?: (p: Picked) => void }) {
+  const [picked, pick] = useState<Picked>({}), setPicked = (p: Picked) => { pick(p); onPick?.(p); };
   const { nodes, edges } = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = data.edges.filter((e) => show === "both" || e.path === show || (data.scope !== "client" && (show === "primary" ? e.primary_clients : e.backup_clients)?.length));
@@ -86,7 +87,7 @@ export function TopologyView({ data, height = 420, search = "", show = "both" }:
       <div style={{ height }}>
         <ReactFlow key={data.nodes.map((n) => n.id).join() + show} defaultNodes={undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: "28px", maxZoom: 1.05 }} minZoom={0.15}
           onNodeClick={(_, n) => setPicked({ node: data.nodes.find((x) => x.id === n.id) })} onEdgeClick={(_, e) => setPicked({ edge: e.data!.e })} onPaneClick={() => setPicked({})}
-          nodesConnectable={false} zoomOnScroll={false} preventScrolling={false}>
+          nodesConnectable={false} zoomOnScroll={wheel} preventScrolling={false}>
           <Controls showInteractive={false} />
           {nodes.length > 25 && <MiniMap pannable zoomable ariaLabel="Overview of the whole topology" nodeColor="var(--muted)" maskColor="color-mix(in srgb, var(--ground) 70%, transparent)" style={{ background: "var(--surface)" }} />}
         </ReactFlow>

@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database.session import get_db, set_scope
-from ..models import Group, User, UserSession, now
+from ..models import AuditLog, Group, User, UserSession, now
 from .security import hash_token
 
 COOKIE = "uplinko_session"
@@ -21,6 +21,8 @@ def session_user(request: Request, db: DB, uplinko_session: Annotated[str | None
     user = db.get(User, s.user_id) if s and s.expires_at > now() else None
     if not user or not user.is_active:
         raise HTTPException(401, "Session expired. Sign in again.")
+    seen = request.headers.get("x-uplinko-seen", "")
+    user.seen = int(seen) if seen.isdigit() and len(seen) < 19 else None
     if user.tenant_id is None:
         user.visible_groups = {m.group_id for m in user.memberships}
         set_scope(db, sorted(user.visible_groups), user.role.name == "admin")
@@ -75,6 +77,19 @@ def check_group(db: Session, user: User, group_id: int) -> Group:
     if not g or (user.tenant_id is not None and g.tenant_id != user.tenant_id):
         raise HTTPException(404, "Group not found")
     return g
+
+
+def fresh(db: Session, user: User, obj: Any) -> None:
+    """Conflict detection for clients that send X-Uplinko-Seen, the position of the change history they last read.
+    If someone changed the record after that, nothing is saved and the user sees what changed."""
+    if user.seen is None:
+        return
+    db.execute(select(type(obj).id).where(type(obj).id == obj.id).with_for_update())  # two savers at the same moment: the second one waits here
+    a = db.scalar(select(AuditLog).where(AuditLog.id > user.seen, AuditLog.object_type == obj.__tablename__, AuditLog.object_id == obj.id,
+                                         AuditLog.action.in_(("update", "secret_updated"))).order_by(AuditLog.id.desc()).limit(1))
+    if a:
+        raise HTTPException(409, {"message": f"{a.username} changed this record while you were editing it. Nothing was overwritten.",
+                                  "conflict": {"by": a.username, "at": str(a.created_at), "changes": a.detail.get("changes") or {}, "seen": a.id}})
 
 
 def owned[T](db: Session, user: User, model: type[T], obj_id: int | None, group_id: int | None = None) -> T:

@@ -2,7 +2,7 @@
 name: uplinko-agent
 
 x-server: &server
-  image: uplinko-agent-server:1.2.0
+  image: uplinko-agent-server:1.3.1
   env_file: ["${UPLINKO_ENV_FILE:-/etc/uplinko-agent/uplinko.env}"]
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -33,16 +33,32 @@ services:
     build: { context: ., dockerfile: deployment/docker/Dockerfile.server }
     command: ["alembic", "upgrade", "head"]
     restart: "no"
+    volumes: ["audio:/data/audio"]       # redact-secrets deletes recordings that contain a spoken secret
     networks: [data]
     depends_on: { db: { condition: service_healthy } }
 
   api:
     <<: *server
-    environment: { DB_OWNER_PASSWORD: "" }   # only the migration may log in as the owner
+    environment: { DB_OWNER_PASSWORD: "", SERVICE_ROLE: api }   # only the migration may log in as the owner
     restart: unless-stopped
-    volumes: ["whisper:/data/whisper", "audio:/data/audio", "/var/lib/uplinko-agent/control:/control"]
+    volumes: ["whisper:/data/whisper", "/var/lib/uplinko-agent/control:/control"]
     networks: [data, app]
     depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 20s
+      timeout: 6s
+      retries: 5
+      start_period: 40s
+
+  ai:                                    # questions, speech and reading of texts; busy or stopped, it does not affect the rest
+    <<: *server
+    environment: { DB_OWNER_PASSWORD: "", SERVICE_ROLE: ai, DB_POOL: "8" }
+    restart: unless-stopped
+    volumes: ["whisper:/data/whisper:ro", "audio:/data/audio"]
+    networks: [data, app]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    cpu_shares: 512                      # half the weight of the others when the processor is full
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
       interval: 20s
@@ -66,7 +82,7 @@ services:
       start_period: 300s
 
   web:
-    image: uplinko-agent-web:1.2.0
+    image: uplinko-agent-web:1.3.1
     build: { context: ., dockerfile: deployment/docker/Dockerfile.web }
     restart: unless-stopped
     environment: { HTTPS_PORT: "${HTTPS_PORT:-443}" }
@@ -85,6 +101,7 @@ services:
     volumes: ["ollama:/root/.ollama"]
     networks: [app]                      # never published to the host or the internet
     cpus: ${AI_CPUS:-10}
+    cpu_shares: 512
     mem_limit: ${AI_MEMORY:-14g}
     security_opt: ["no-new-privileges:true"]
     logging: *logging

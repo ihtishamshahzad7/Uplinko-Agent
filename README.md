@@ -28,7 +28,11 @@ With a domain name that points to the server, add `--domain noc.your-domain.com 
 3. **From Excel** or **By voice**: record customers and branches with their primary and backup path. Your own column names can be matched during the import.
 4. **Devices**: open a device, set its management address and a read-only account, press *Read device now*, then turn on continuous monitoring. Commands for MikroTik and Cisco: [docs/DEVICE_SETUP.md](docs/DEVICE_SETUP.md).
 5. **Primary and backup**: see at a glance which customers are protected. **Alerts** shows what needs action.
-6. **Ask the agent**: "Azam Fiber ka backup kaam kar raha hai?"
+6. **Ask the agent**: "Is the backup of Azam Fiber working?"
+
+## Windows program
+
+**Uplinko Agent Client** is the same workspace as a Windows program, with onboarding from documents, backup intelligence and automatic synchronisation. Download `UplinkoAgentClient-…-x64-setup.exe` from the [Releases](../../releases) page and install it. It needs server 1.3.0 or newer. On the server, `sudo uplinko-agent client-access` shows the address and the certificate fingerprint for the first connection. See [docs/DESKTOP_CLIENT.md](docs/DESKTOP_CLIENT.md).
 
 ## What a status means
 
@@ -55,10 +59,12 @@ sudo uplinko-agent help
 ## Documentation
 
 - [Protocols, service checks, certificates and logs](docs/PROTOCOLS.md)
+- [Windows program: install, use, build, release](docs/DESKTOP_CLIENT.md), [its API matrix](docs/CLIENT_API_MATRIX.md), [its test report](docs/CLIENT_TEST_REPORT.md)
 - [Client accounts and what a client can do](docs/CLIENT_ACCOUNTS.md)
 - [Upload to GitHub, install, upgrade, restore](docs/INSTALL.md)
 - [MikroTik, Cisco, SNMP and WireGuard setup](docs/DEVICE_SETUP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Test report, acceptance test and known limitations](docs/TEST_REPORT.md)
 - [Implementation matrix](docs/IMPLEMENTATION_MATRIX.md)
+- [V50 audit and gap report](docs/V50_GAP_REPORT.md)
 - [Security](SECURITY.md), [dependencies](docs/DEPENDENCIES.md), [API description](docs/openapi.json)

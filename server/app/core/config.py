@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     db_owner_password: str = ""
     db_app_user: str = "uplinko_app"          # runtime; subject to row-level security
     db_app_password: str = ""
+    db_pool: int = 15
+    # all: one process for everything (development). In production "api" and "ai" are separate processes.
+    service_role: str = "all"
 
     ollama_url: str = "http://ollama:11434"
     ollama_model: str = "qwen3:8b"

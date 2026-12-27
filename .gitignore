@@ -19,3 +19,11 @@ uplinko*.conf
 .DS_Store
 Thumbs.db
 *.zip
+target/
+client/desktop/src-tauri/gen/
+client/desktop/out/
+client/desktop/previous/
+sign.json
+*.pfx
+*.exe
+Claude outputs/

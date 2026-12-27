@@ -1,36 +1,51 @@
-# Uplinko Agent V50: Phase 0 audit and gap report
+# Uplinko Agent V50: gap report after version 1.3.1
 
-Date: 27 December 2026. Audited source: server 1.3.0 and Windows client 1.0.0. On GitHub `main` is still 1.2.0; 1.3.0 has not been pushed yet.
+Date: 27 December 2026. Source: server 1.3.1 and Windows client 1.0.1. The first edition of this report audited 1.3.0; this one records the correction of its four broken points. Phase 1 has not been started.
+
+**GitHub, checked by cloning it on 27 December 2026:** `main` (`a3711a7`) carries the title "Server 1.3.0 and Windows client 1.0.0" and the tags `v1.3.0` and `client-v1.0.0`, but it contains the program of **1.2.0** plus two files in `Claude outputs`. Neither 1.3.0 nor the Windows client was ever uploaded, and there is no release. 1.3.1 is not on GitHub until it has been pushed and checked.
+
 Specifications: Engineering Specification V50 and the V50 architecture correction (one server, many Windows clients).
 
 ## 1. Result
 
 The base fits V50: one Ubuntu server, one PostgreSQL database, client separation in the API and in the database, a separate monitoring worker, encrypted credentials, read-only device access, and a Windows client without any engine of its own. **Nothing has to be rebuilt.**
 
-What is missing is mainly the *personal agent*: private memory, saving from chat, conflict questions, semantic search, alert delivery outside the client, and approved changes.
+What is missing is mainly the *personal agent*: private memory, conflict questions, semantic search, alert delivery outside the client, and approved changes.
 
-| Status | Requirements |
-|---|---|
-| Working | 28 |
-| Partial | 27 |
-| Broken | 4 |
-| Missing | 31 |
+| Status | In 1.3.0 | In 1.3.1 |
+|---|---|---|
+| Working | 28 | 31 |
+| Partial | 27 | 30 |
+| Broken | 4 | 0 |
+| Missing | 31 | 29 |
 
-**The four broken points should be fixed first**, before real device configurations are uploaded:
+### The four broken points
 
-1. **Secrets can reach the AI prompt and the search index.** A stored text file with `snmp-server community X RO` sent X to the AI model. Its complete text, passwords included, is in the search index. The AI model runs on your own server, so nothing left the machine, but V50 forbids it, and the present `SECURITY.md` claimed more than the code does.
-2. **Spoken passwords are stored** in the transcript and are returned without a warning.
-3. **A false "I saved it".** The assistant has no function that saves. If the model says that it saved something, the user sees that sentence although nothing was stored.
-4. **Many waiting AI questions block the API for everyone.** With 44 questions waiting, another user's page took 10.7 seconds instead of 0.02. With 20 there was no effect. Monitoring is a separate process and was not part of this test.
+| # | Before (1.3.0) | Now (1.3.1) | Evidence |
+|---|---|---|---|
+| 1 | An SNMP community in a stored file reached the AI model and the search index | **Fixed.** Text is cleaned before the model, search, history and logs. Older data is cleaned by a separate command after a verified backup | 116 detection tests; `test_v131.py`; planted passwords on the installed server: 0 left in readable text of the database dump and in all logs (the uploaded files themselves are unchanged and still contain them) |
+| 2 | Spoken passwords were stored and returned without a warning | **Fixed.** Removed from the transcript, warning shown, recording deleted | `test_spoken_secret_is_removed_warned_and_the_recording_is_not_kept`; speech was a mock |
+| 3 | "I saved it" although nothing was stored | **Fixed.** The server saves, reads the note back and only then confirms. The model's own claims to have saved are removed | Save, read back, database down, refused write, missing row |
+| 4 | 44 waiting questions: another user's page took 10.7 s | **Fixed.** AI runs in its own process, one question at a time, in turn between users, at most 3 waiting for each | Installed server, 44 questions: worst page 24 ms (idle 21 ms); a third user's question answered after 5.5 s |
+
+### What stays true
+
+- **Detection works with patterns.** A password that nothing announces ("use Falcon77 there") cannot be recognised, by this or any similar method. Upload configurations without secrets.
+- **Uploaded files are stored unchanged**, only their searchable text is cleaned. The user is warned and must replace the file.
+- **Older backups still contain the old passwords.** Cleaning does not make an exposed password safe again: change it on the device.
+- A note keeps what its author types into it; search and AI see the cleaned text. Notes saved from the chat are visible to everyone in the network until personal memory exists (Phase 1), and the confirmation says so.
+- There are no embeddings yet, so there was nothing to clean there.
+- With the real Qwen3 model an answer may take much longer than the 2 seconds of the stand-in. Pages stay fast, but questions wait in the queue.
 
 ## 2. How this was checked
 
-- `server/tests/audit_v50.py`: 15 audit runs that ask the present code to do what V50 demands and print what happens. Results are quoted as **P**.
-- A load test with a slow AI model (**L**).
-- The existing automated tests: 264 for the server, 12 Rust, 17 desktop, 21 web, 23 end-to-end (**T**). They passed today and were not run again for this report.
+- `server/tests/audit_v50.py`: 15 audit runs that ask the present code to do what V50 demands and print what happens. Results are quoted as **P**. Repeated with 1.3.1.
+- A load test with a slow stand-in for the AI model, on a complete installation (**L**).
+- Automated tests (**T**), run with 1.3.1: 444 server (180 new), 12 Rust, 17 desktop, 21 web, 23 end-to-end. All passed.
+- Upgrade of an installed 1.2.0 with data to 1.3.1: same rows, same files, backup restored and compared.
 - Reading the source (**S**).
 
-Devices, AI answers and speech were **simulated** everywhere. No real MikroTik, Cisco, Huawei or VSOL device, no real Qwen3 or Whisper model and no real Windows computer has been used. I have no access to your running server, so its data, backups and hardware are **not** audited; section 7 has the commands.
+Devices, AI answers and speech were **simulated** everywhere. No real MikroTik, Cisco, Huawei or VSOL device, no real Qwen3 or Whisper model and no real Windows computer has been used. I have no access to your running server, so its data, backups and hardware are **not** audited; section 7 has the commands. "Installed server" always means my test installation.
 
 ## 3. Requirements
 
@@ -42,12 +57,12 @@ Devices, AI answers and speech were **simulated** everywhere. No real MikroTik, 
 | The model proposes, the server decides | Working | S: 27 typed tools, all read-only, checked and audited |
 | Facts only from records | Partial | P: an invented "Core-9 is connected to Switch 5 port 3" is shown, with a warning that nothing was looked up. V50 wants it refused |
 | Untrusted content is data | Partial | S: the model has no tool that changes anything, so an instruction cannot act. No test with hostile files yet |
-| Secrets never reach AI, logs, index, errors | **Broken** | P: see section 1 |
+| Secrets never reach AI, logs, index, errors | Partial (was broken) | P, T: every recognised secret is removed; an unannounced one cannot be recognised |
 | Read-only by default | Working | S, T: no code path writes to a device |
 | TLS only, authenticated, rate limited | Working | T |
 | Versioned API | Missing | P: paths are `/api/…` without a version |
-| Separate queues for AI, extraction, monitoring, jobs, operations | Partial | S: monitoring has its own process. AI, speech and documents run inside the API process |
-| One slow client must not slow others | **Broken** | L: see section 1 |
+| Separate queues for AI, extraction, monitoring, jobs, operations | Partial | S: monitoring, and now AI and speech, have their own processes. Documents are read in the API process |
+| One slow client must not slow others | Working (was broken) | L, T: see section 1 |
 | Semantic index | Missing | P: the database has no vector extension |
 | Encrypted file storage | Partial | S: files are in the database; backups are encrypted, the stored files are not |
 | Client says clearly when the server is away, queues no operation | Working | T: only document uploads wait, in memory |
@@ -73,9 +88,9 @@ Devices, AI answers and speech were **simulated** everywhere. No real MikroTik, 
 | Original stored with hash | Partial | S: documents yes; recordings are deleted after transcription |
 | Text from PDF, DOCX, TXT, CSV, XLSX, configurations | Working | T |
 | Text from images and diagrams | Missing | S |
-| Secret detection before AI, log and index | **Broken** | P: known patterns only, and not before the index |
-| Recognise save, question, correction, reminder, operation | Missing | S |
-| "Remember this" saves directly, with Undo | **Broken** | P: see section 1 |
+| Secret detection before AI, log and index | Working (was broken) | P, T: before all three, with patterns |
+| Recognise save, question, correction, reminder, operation | Partial | T: saving only |
+| "Remember this" saves directly, with Undo | Partial (was broken) | T: saves and confirms truthfully; no Undo, the note can be deleted under Notes |
 | Confirmation for network records and documents | Working | T: nothing is stored before review |
 | Ask when device or port is ambiguous | Partial | T: "Which device is SW-9?" is asked. P: "SW-38" does not find "Switch 38" |
 | Aliases | Missing | P |
@@ -133,7 +148,7 @@ Devices, AI answers and speech were **simulated** everywhere. No real MikroTik, 
 | Key rotation and revocation | Missing | S |
 | API never returns a stored secret | Partial | S: a user can view an own secret after entering the password again. **Decision 7** |
 | Changed SSH host key stops and alerts | Partial | S: the login stops; the alert is only a minor "cannot be read" |
-| Warning when a secret is typed or spoken | Missing | P |
+| Warning when a secret is typed or spoken | Working | P, T |
 
 ### Monitoring and alerts (V50 10)
 
@@ -168,7 +183,7 @@ Devices, AI answers and speech were **simulated** everywhere. No real MikroTik, 
 | Session revocation | Partial | P: blocking a sign-in ends all its sessions. There is no list of sessions, so a single lost laptop cannot be cut off |
 | Uploads: type, size, scan, isolated parsing | Partial | S: PDF and Word are parsed in a separate process; Excel and audio are not; no virus scan |
 | Daily encrypted backup of data, files and vault | Working | T |
-| Copy off the server, tested restore on a clean server | Missing | S: restore was tested on the same server only |
+| Copy off the server, tested restore on a clean server | Missing | S: restore was tested on the same server only; every upgrade now restores the backup into a temporary database and compares it |
 
 ### Windows client (correction 2)
 
@@ -202,8 +217,8 @@ Of the 12 multi-client tests, 4, 7, 8, 9, 10 and 12 have automated evidence, par
 
 | Step | Content | Tests |
 |---|---|---|
-| 1.3.1 | The four broken points. No migration that changes data | new tests for each |
-| Phase 1 | Personal scope, roles, sessions, two-step verification, `/api/v1` next to `/api`, AI queue, capture pipeline with intent and Undo, records with versions, semantic search | A, B, I, K, L |
+| 1.3.1 | The four broken points, no database migration | **done, waiting for your review** |
+| Phase 1 | Personal scope, roles, sessions, two-step verification, `/api/v1` next to `/api`, capture pipeline with intent and Undo, records with versions, semantic search | A, B, I, K, L |
 | Phase 2 | Links, VLAN assignments, address contexts, aliases, conflict questions | C, D |
 | Phase 3 | Secure WireGuard upload, key rotation, host key alert, range discovery, job queues | E, F, J |
 | Phase 4 | Delivery channel, root alerts, own-connection check, silence, download events | G, M |
@@ -212,27 +227,28 @@ Of the 12 multi-client tests, 4, 7, 8, 9, 10 and 12 have automated evidence, par
 
 Existing tables are extended, not replaced. Existing records become organization records, so nobody loses access.
 
-## 7. Before any migration: your server
+## 7. Your server
 
-Run this on the server. It makes a backup, checks that it can be decrypted and read, and collects the facts for the decisions. It changes no data and prints no secrets.
+After the upgrade to 1.3.1. The first three commands change no stored data.
 
 ```bash
-sudo uplinko-agent backup
-f=$(sudo sh -c 'ls -t /var/backups/uplinko-agent/*.gpg | head -1')
-sudo gpg --batch --quiet --pinentry-mode loopback --passphrase-file /etc/uplinko-agent/backup.key -d "$f" | tar -tvf - && echo "BACKUP READABLE: $f"
-cat /opt/uplinko-agent/VERSION; lscpu | grep -E 'Model name|^CPU\(s\)'; free -h; df -h /var/lib; lspci | grep -iE 'vga|3d|nvidia' ; sudo uplinko-agent status
+sudo uplinko-agent backup && sudo uplinko-agent verify-backup
+sudo uplinko-agent redact-secrets
+cat /opt/uplinko-agent/VERSION; lscpu | grep -E 'Model name|^CPU\(s\)'; free -h; df -h /var/lib; lspci | grep -iE 'vga|3d|nvidia'; sudo uplinko-agent status
+# cleans the stored texts, after another verified backup:
+sudo uplinko-agent redact-secrets --apply
 ```
 
-This proves that the backup is readable. A restore on a clean server is test O in Phase 7; until then, copy the backup **and** `/etc/uplinko-agent/backup.key` to two different places outside the server.
+`verify-backup` restores the backup into a temporary database and compares tables, rows and files. A restore on a clean server is test O in Phase 7. Until then, copy the backup **and** `/etc/uplinko-agent/backup.key` to two different places outside the server.
 
 ## 8. Decisions
 
-| # | Decision | Recommendation |
+| # | Decision | Status |
 |---|---|---|
-| 1 | AI and speech local or external | Local. Decide on the model size after the output of section 7 and a test with 20 to 30 of your recordings in Urdu, Pashto and mixed speech |
-| 2 | Alert channel | Telegram: free, no approval by a third party, works with a closed client. The server then needs outgoing access to Telegram, and alert texts pass through their servers. E-mail is the alternative if that is not acceptable |
-| 3 | Devices and ranges approved for checks | A written list for each client |
-| 4 | Sources of download events | Leave out until a real source is named |
-| 5 | Device changes in the first release | Manual plans only |
-| 6 | Retention, and who sees user activity | 90 days; only the organization's owner. Not needed before decision 4 |
-| 7 | May a user view an own stored secret again? | No, as V50 says: replace or revoke only. This removes a function that exists today |
+| 1 | Speech and AI tests | **Decided:** you provide recordings without real credentials. The model size follows from them and from the output of section 7 |
+| 2 | Alert channel | **Decided:** Telegram, with minimal, non-sensitive content (Phase 4) |
+| 3 | Devices and ranges approved for checks | Open: a written list for each client |
+| 4 | Sources of download events | Open: leave out until a real source is named |
+| 5 | Device changes | **Decided:** manual plans only (Phase 5) |
+| 6 | Retention, and who sees user activity | Open; not needed before decision 4 |
+| 7 | View a stored secret again | **Decided:** no viewing, only replace or revoke. **Not built yet:** 1.3.1 still allows viewing after entering the password again, because this approval covers the four corrections only. The originals saved by `redact-secrets --apply` are read this way, so finish that review before viewing is removed in Phase 3 |

@@ -7,7 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..auth.deps import DB, Engineer, Viewer, check_group, owned
+from ..auth.deps import DB, Engineer, Viewer, check_group, fresh, owned
+from ..core.once import OnceRoute
 from ..models import Alert, Client, Incident, Lan, Location, NetworkDevice, Organization, WireguardSite
 from ..services.audit import audit, diff, row_dict
 
@@ -33,7 +34,7 @@ def check_refs(db: Session, user, data: dict[str, Any], group_id: int) -> None:
 
 
 def crud(path: str, model: Any, schema: type[BaseModel], label: str, order: str = "name", hook=None) -> APIRouter:
-    r = APIRouter(prefix=path, tags=[label])
+    r = APIRouter(prefix=path, tags=[label], route_class=OnceRoute)
 
     @r.get("")
     def list_(group_id: int, db: DB, user: Viewer) -> list[dict]:
@@ -57,6 +58,7 @@ def crud(path: str, model: Any, schema: type[BaseModel], label: str, order: str 
     @r.put("/{obj_id}")
     def update(obj_id: int, body: schema, db: DB, user: Engineer) -> dict:  # type: ignore[valid-type]
         obj = owned(db, user, model, obj_id)
+        fresh(db, user, obj)
         data, before = body.model_dump(), row_dict(obj)
         check_refs(db, user, data, obj.group_id)
         if hook:
@@ -71,6 +73,7 @@ def crud(path: str, model: Any, schema: type[BaseModel], label: str, order: str 
     @r.delete("/{obj_id}", status_code=204)
     def remove(obj_id: int, db: DB, user: Engineer) -> None:
         obj = owned(db, user, model, obj_id)
+        fresh(db, user, obj)
         audit(db, user, "delete", obj, before=row_dict(obj))
         db.delete(obj)
         flush(db, label)

@@ -8,11 +8,12 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy import Integer, func, or_, select
 
-from ..auth.deps import DB, Engineer, GroupManager, SecretUser, Viewer, check_group, owned
+from ..auth.deps import DB, Engineer, GroupManager, SecretUser, Viewer, check_group, fresh, owned
 from ..auth.security import verify_password
 from ..core.crypto import decrypt, encrypt
+from ..core.once import OnceRoute
 from ..core.ratelimit import limiter
-from ..core.redact import has_private_key
+from ..core.redact import has_private_key, redact, redact_count
 from ..models import (
     AuditLog,
     Client,
@@ -48,11 +49,11 @@ from ..schemas.api import (
     TextIn,
     VlanIn,
 )
-from ..services import facts, reminders
+from ..services import facts, reminders, textract
 from ..services.audit import audit, diff, row_dict
 from .crud import check_refs, crud, flush
 
-router = APIRouter()
+router = APIRouter(route_class=OnceRoute)
 router.include_router(crud("/services", NetworkService, ServiceIn, "service"))
 router.include_router(crud("/notes", Note, NoteIn, "note", order="title"))
 
@@ -80,6 +81,7 @@ def workspace(db: DB, user: Viewer) -> dict:
 @router.put("/workspace", tags=["workspace"])
 def update_workspace(body: ProfileIn, db: DB, user: Engineer) -> dict:
     t = own(db, user)
+    fresh(db, user, t)
     before = row_dict(t)
     for k, v in body.model_dump().items():
         setattr(t, k, v)
@@ -179,7 +181,7 @@ TEXT_TYPES = (".txt", ".md", ".csv", ".log", ".json", ".conf", ".cfg", ".rsc", "
 DOC_TYPES = (*TEXT_TYPES, ".pdf", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".zip", ".vsdx", ".drawio")
 
 
-def doc_text(name: str, data: bytes) -> str:
+def read_text(name: str, data: bytes) -> str:
     if name.lower().endswith(TEXT_TYPES):
         return data.decode("utf-8", "replace").replace("\x00", "")[:500_000]
     if name.lower().endswith(".xlsx"):
@@ -189,7 +191,29 @@ def doc_text(name: str, data: bytes) -> str:
             for row in ws.iter_rows(values_only=True, max_row=5000):
                 out.append(" ".join(str(c) for c in row if c is not None))
         return "\n".join(x for x in out if x)[:500_000]
+    if name.lower().endswith((".pdf", ".docx")):
+        return textract.read(name, data)[0]
     return ""
+
+
+def doc_text(name: str, data: bytes) -> tuple[str, int]:
+    """Text for the search and for the AI, and how many passwords or keys were taken out of it. The stored file is not changed."""
+    return redact_count(read_text(name, data))
+
+
+@router.get("/documents/{did}/text", tags=["documents"])
+def document_text(did: int, db: DB, user: Viewer) -> dict:
+    """The readable text of a stored document, without keys and passwords. Used to propose records from it."""
+    d = owned(db, user, Document, did)
+    text, problem = d.text_content, ""
+    if not text and d.filename.lower().endswith((".pdf", ".docx")):  # stored before the server could read this type
+        text, problem = textract.read(d.filename, d.content)
+        if text:
+            text = d.text_content = redact(text)
+            db.commit()
+    if not text and not problem:
+        problem = "This file type has no readable text"
+    return {"id": did, "filename": d.filename, "text": redact(text), "problem": problem}
 
 
 @router.get("/documents", tags=["documents"])
@@ -201,7 +225,7 @@ def documents(group_id: int, db: DB, user: Viewer) -> list[dict]:
 
 @router.post("/documents", status_code=201, tags=["documents"])
 def upload_document(group_id: int, db: DB, user: Engineer, file: Annotated[UploadFile, File()], description: Annotated[str, Form(max_length=2000)] = "",
-                    client_id: Annotated[int | None, Form()] = None) -> dict:
+                    client_id: Annotated[int | None, Form()] = None, refuse_duplicate: Annotated[bool, Form()] = False) -> dict:
     g = check_group(db, user, group_id)
     name = re.sub(r"[\x00-\x1f/\\]", "_", file.filename or "document")[-255:]
     if not name.lower().endswith(DOC_TYPES):
@@ -220,13 +244,19 @@ def upload_document(group_id: int, db: DB, user: Engineer, file: Annotated[Uploa
         limit = db.get(Tenant, g.tenant_id)
         if limit and with_new > limit.max_storage_mb * 1048576:
             raise HTTPException(409, f"The storage limit of {limit.max_storage_mb} MB is reached")
-    d = Document(group_id=group_id, owner_id=user.id, filename=name, description=description, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
-                 text_content=doc_text(name, data), content=data, client_id=client_id)
+    digest = hashlib.sha256(data).hexdigest()
+    if refuse_duplicate and (same := db.execute(select(Document.id, Document.filename).where(Document.group_id == group_id, Document.sha256 == digest).limit(1)).first()):
+        raise HTTPException(409, {"message": f"The same file is already stored as {same.filename}", "duplicate_of": same.id})
+    found, removed = doc_text(name, data)
+    d = Document(group_id=group_id, owner_id=user.id, filename=name, description=description, size=len(data), sha256=digest,
+                 text_content=found, content=data, client_id=client_id)
     db.add(d)
     db.flush()
-    audit(db, user, "document_uploaded", d, filename=name, size=len(data))
+    audit(db, user, "document_uploaded", d, filename=name, size=len(data), secrets_found=removed)
     db.commit()
-    return {"id": d.id, "filename": name, "searchable": bool(d.text_content)}
+    return {"id": d.id, "filename": name, "searchable": bool(found), "secrets_removed": removed,
+            "warning": f"The file contains {removed} password{'s' if removed != 1 else ''} or keys. They were kept out of the search and the AI, but the stored file still has them. "
+                       "Replace the file with one without secrets, and change them if others can read it." if removed else ""}
 
 
 @router.get("/documents/{did}/download", tags=["documents"])
@@ -275,6 +305,7 @@ def add_secret(group_id: int, body: SecretIn, db: DB, user: SecretUser) -> dict:
 @router.put("/secrets/{sid}", tags=["secrets"])
 def update_secret(sid: int, body: SecretIn, db: DB, user: SecretUser) -> dict:
     s = owned(db, user, Secret, sid)
+    fresh(db, user, s)
     s.name, s.kind, s.username = body.name, body.kind, body.username
     if body.secret:
         s.secret_enc = encrypt(body.secret)
@@ -300,6 +331,7 @@ def view_secret(sid: int, body: PasswordCheckIn, db: DB, user: SecretUser) -> di
 @router.delete("/secrets/{sid}", status_code=204, tags=["secrets"])
 def delete_secret(sid: int, db: DB, user: SecretUser) -> None:
     s = owned(db, user, Secret, sid)
+    fresh(db, user, s)
     audit(db, user, "secret_deleted", s, name=s.name)
     db.delete(s)
     db.commit()
@@ -340,6 +372,7 @@ def add_incident(group_id: int, body: IncidentIn, db: DB, user: Engineer) -> dic
 @router.put("/incidents/{iid}", tags=["incidents"])
 def edit_incident(iid: int, body: IncidentIn, db: DB, user: Engineer) -> dict:
     i = owned(db, user, Incident, iid)
+    fresh(db, user, i)
     before = row_dict(i)
     _incident(db, user, i, body)
     if before["status"] != i.status:
@@ -364,6 +397,7 @@ def add_update(iid: int, body: TextIn, db: DB, user: Engineer) -> dict:
 @router.delete("/incidents/{iid}", status_code=204, tags=["incidents"])
 def delete_incident(iid: int, db: DB, user: Engineer) -> None:
     i = owned(db, user, Incident, iid)
+    fresh(db, user, i)
     audit(db, user, "delete", i, before=row_dict(i))
     db.delete(i)
     db.commit()
@@ -407,6 +441,7 @@ def add_reminder(group_id: int, body: ReminderIn, db: DB, user: Engineer) -> dic
 @router.put("/reminders/{rid}", tags=["reminders"])
 def edit_reminder(rid: int, body: ReminderIn, db: DB, user: Engineer) -> dict:
     r = owned(db, user, Reminder, rid)
+    fresh(db, user, r)
     before = row_dict(r)
     _reminder(db, user, r, body)
     db.flush()
@@ -436,6 +471,7 @@ def reminder_action(rid: int, action: str, db: DB, user: Engineer) -> dict:
 @router.delete("/reminders/{rid}", status_code=204, tags=["reminders"])
 def delete_reminder(rid: int, db: DB, user: Engineer) -> None:
     r = owned(db, user, Reminder, rid)
+    fresh(db, user, r)
     audit(db, user, "delete", r, before=row_dict(r))
     db.delete(r)
     db.commit()
@@ -505,14 +541,15 @@ def search_text(db, group_id: int, q: str, limit: int = 20) -> list[dict]:
     def cut(s: str) -> str:
         low = s.lower()
         at = min((low.find(w) for w in words if w in low), default=0)
+        s = redact(s)
         return ("…" if at > 80 else "") + s[max(0, at - 80):at + 400]
     out = [(n, {"kind": "note", "id": o.id, "title": o.title, "text": cut(o.body), "date": o.updated_at}) for o, n in find(Note, Note.title, Note.body, Note.tags)]
-    out += [(n, {"kind": "document", "id": o.id, "title": o.filename, "text": cut(o.text_content) or o.description, "date": o.created_at})
+    out += [(n, {"kind": "document", "id": o.id, "title": o.filename, "text": cut(o.text_content) or redact(o.description), "date": o.created_at})
             for o, n in find(Document, Document.filename, Document.description, Document.text_content)]
     out += [(n, {"kind": "incident", "id": o.id, "title": o.title, "text": cut(o.description), "date": o.occurred_at, "status": o.status})
             for o, n in find(Incident, Incident.title, Incident.description)]
-    out += [(n, {"kind": "service", "id": o.id, "title": o.name, "text": f"{o.kind} {o.address} {o.port} {o.notes}".strip(), "date": o.updated_at})
+    out += [(n, {"kind": "service", "id": o.id, "title": o.name, "text": redact(f"{o.kind} {o.address} {o.port} {o.notes}".strip()), "date": o.updated_at})
             for o, n in find(NetworkService, NetworkService.name, NetworkService.kind, NetworkService.address, NetworkService.notes)]
-    return [x for _, x in sorted(out, key=lambda p: -p[0])][:limit]
+    return [{**x, "title": redact(x["title"])} for _, x in sorted(out, key=lambda p: -p[0])][:limit]
 
 

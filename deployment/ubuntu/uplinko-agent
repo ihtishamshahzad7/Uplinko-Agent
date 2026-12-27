@@ -11,12 +11,15 @@ case $cmd in
   start) compose up -d ;;
   stop) compose stop ;;
   restart)
-    parts=(api worker web); [[ -z $(setting SYSLOG_PORT) ]] || parts+=(syslog)
+    parts=(api ai worker web); [[ -z $(setting SYSLOG_PORT) ]] || parts+=(syslog)
     compose up -d --force-recreate "${parts[@]}" ;;
   logs) compose logs --tail 200 -f "$@" ;;
   models) exec bash "$S/models.sh" ;;
   backup) exec bash "$S/backup.sh" ;;
+  verify-backup) exec bash "$S/verify-backup.sh" "$@" ;;
+  redact-secrets) exec bash "$S/redact-secrets.sh" "$@" ;;
   restore) exec bash "$S/restore.sh" "$@" ;;
+  client-access) exec bash "$S/client-access.sh" "$@" ;;
   wireguard) exec bash "$S/wireguard.sh" "$@" ;;
   uninstall) cp -r "$S" /tmp/uplinko-uninstall.$$ && exec bash "/tmp/uplinko-uninstall.$$/uninstall.sh" "$@" ;;
   reset-admin)
@@ -32,13 +35,16 @@ case $cmd in
 sudo uplinko-agent COMMAND
   status                     health of every part
   start | stop | restart     control the services
-  logs [api|worker|web|db|ollama|syslog]
+  logs [api|ai|worker|web|db|ollama|syslog]
   models                     download the AI and speech models
   backup                     write an encrypted backup now
+  verify-backup [FILE]       restore a backup into a temporary database and compare it
+  redact-secrets [--apply]   find passwords and keys in stored text; --apply takes them out
   restore FILE               replace the data with a backup
   reset-admin [USERNAME]     new temporary administrator password
   benchmark                  measure the AI model on this server
   test-voice FILE            transcribe a recording and show how long it took
+  client-access              address and fingerprint for the Windows program
   wireguard                  manage this server's own tunnel interface
   uninstall [--delete-data]
 T

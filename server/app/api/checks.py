@@ -12,6 +12,7 @@ from ..checks.service import run_check
 from ..core import runtime
 from ..core.config import get_settings
 from ..core.net import is_authorized
+from ..core.once import OnceRoute
 from ..core.ratelimit import limiter
 from ..models import (
     Certificate,
@@ -32,7 +33,7 @@ from ..services.audit import audit, diff, row_dict
 from ..syslog.parse import SEVERITY
 from .crud import check_refs, flush
 
-router = APIRouter()
+router = APIRouter(route_class=OnceRoute)
 MAX_CHECKS = 500
 
 

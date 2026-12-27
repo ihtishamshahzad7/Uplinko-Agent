@@ -40,3 +40,10 @@ def test_control_service_accepts_only_known_requests(tmp_path, monkeypatch):
     secret.write_text('{"action": "backup"}')
     (tmp_path / "request.json").symlink_to(secret)
     assert m.take_request() == {} and secret.exists()  # links are not followed
+
+
+def test_web_server_logs_no_search_words():
+    t = (ROOT / "deployment/nginx/default.conf.template").read_text()
+    fmt = t.split("log_format paths")[1].split(";")[0]
+    assert "$request " not in fmt and "$request_uri" not in fmt and "$args" not in fmt and "$http_referer" not in fmt
+    assert t.count("server {\n    access_log /var/log/nginx/access.log paths;") == t.count("server {") == 2

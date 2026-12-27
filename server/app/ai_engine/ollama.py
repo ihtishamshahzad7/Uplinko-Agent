@@ -1,5 +1,6 @@
 """Thin client for Ollama's native API."""
 import json
+import time
 
 import httpx
 
@@ -37,8 +38,21 @@ def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | N
         raise AIError("The AI service returned an unreadable answer") from e
 
 
+_seen: dict[str, tuple[float, dict]] = {}
+
+
 def status() -> dict:
+    """Kept for 20 seconds, so that a busy AI service does not hold up every page that shows its state."""
     s = get_settings()
+    at, last = _seen.get(s.ollama_url, (0.0, {}))
+    if last and time.monotonic() - at < 20:
+        return last
+    r = _status(s)
+    _seen[s.ollama_url] = (time.monotonic(), r)
+    return r
+
+
+def _status(s) -> dict:
     try:
         names = [m["name"] for m in httpx.get(f"{s.ollama_url}/api/tags", timeout=4).json().get("models", [])]
         return {"running": True, "model": s.ollama_model, "installed": s.ollama_model in names}

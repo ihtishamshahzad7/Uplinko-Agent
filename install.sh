@@ -170,6 +170,7 @@ ok "Database ready"
 
 say "Starting all services"
 compose up -d --remove-orphans >>"$LOG" 2>&1
+wait_healthy ai 120 || warn "The AI process did not start. Everything else works. See: sudo uplinko-agent logs ai"
 wait_healthy api 180 || die "The application did not start. See: sudo uplinko-agent logs api"
 systemctl daemon-reload
 systemctl enable uplinko-agent.service >>"$LOG" 2>&1

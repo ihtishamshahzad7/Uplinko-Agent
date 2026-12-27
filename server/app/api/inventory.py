@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, select
 
-from ..auth.deps import DB, Admin, Engineer, GroupManager, Viewer, check_group, owned
+from ..auth.deps import DB, Admin, Engineer, GroupManager, Viewer, check_group, fresh, owned
 from ..connectors.base import ConnectorError
 from ..core.crypto import encrypt
+from ..core.once import OnceRoute
 from ..core.ratelimit import limiter
 from ..database.session import system_session
 from ..discovery.collector import collect_now, discovered_neighbors
@@ -40,7 +41,7 @@ from ..transmission.service import verify_group
 from ..wireguard import status as wg
 from .crud import crud, flush
 
-router = APIRouter()
+router = APIRouter(route_class=OnceRoute)
 
 
 # ---------------------------------------------------------------- groups
@@ -85,6 +86,7 @@ def create_group(body: GroupIn, db: DB, user: GroupManager) -> dict:
 @router.put("/groups/{gid}", tags=["groups"])
 def update_group(gid: int, body: GroupIn, db: DB, user: GroupManager) -> dict:
     g = check_group(db, user, gid)
+    fresh(db, user, g)
     before = row_dict(g)
     for k, v in _client_edit(g, body, user).items():
         setattr(g, k, v)
@@ -190,6 +192,7 @@ def device(did: int, db: DB, user: Viewer) -> dict:
 @router.put("/devices/{did}", tags=["devices"])
 def update_device(did: int, body: DeviceIn, db: DB, user: Engineer) -> dict:
     d = owned(db, user, NetworkDevice, did)
+    fresh(db, user, d)
     before, data = row_dict(d), body.model_dump()
     for f, m in (("location_id", Location), ("site_id", WireguardSite)):
         if data[f] is not None:
@@ -213,6 +216,7 @@ def update_device(did: int, body: DeviceIn, db: DB, user: Engineer) -> dict:
 @router.delete("/devices/{did}", status_code=204, tags=["devices"])
 def delete_device(did: int, db: DB, user: Engineer) -> None:
     d = owned(db, user, NetworkDevice, did)
+    fresh(db, user, d)
     audit(db, user, "delete", d, before=row_dict(d))
     scheduler.forget(db, "device", did)
     db.delete(d)

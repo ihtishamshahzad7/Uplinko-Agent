@@ -16,7 +16,7 @@ export type Tx = { id: number; group_id: number; name: string; client: string; c
 export type Row = Record<string, any> & { id: number };
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public issues: Issue[] = []) { super(message); }
+  constructor(public status: number, message: string, public issues: Issue[] = [], public detail?: unknown) { super(message); }
 }
 
 function describe(detail: unknown, status: number): [string, Issue[]] {
@@ -30,23 +30,37 @@ function describe(detail: unknown, status: number): [string, Issue[]] {
   return [status === 502 || status === 504 ? "The server is not answering. Try again in a minute." : `The request failed (${status})`, []];
 }
 
-export async function api<T = unknown>(path: string, opt: { method?: string; body?: unknown; form?: FormData } = {}): Promise<T> {
+export type Options = { method?: string; body?: unknown; form?: FormData };
+/** Status 0 means that no answer arrived. */
+export type Reply = { status: number; data: unknown };
+export type Transport = (path: string, method: string, opt: Options) => Promise<Reply>;
+
+const browser: Transport = async (path, method, opt) => {
   let r: Response;
   try {
     r = await fetch(`/api${path}`, {
-      method: opt.method ?? (opt.body !== undefined || opt.form ? "POST" : "GET"),
+      method,
       headers: { "X-Requested-With": "uplinko", ...(opt.body !== undefined ? { "Content-Type": "application/json" } : {}) },
       body: opt.form ?? (opt.body !== undefined ? JSON.stringify(opt.body) : undefined),
       credentials: "same-origin",
     });
   } catch {
-    throw new ApiError(0, "The server cannot be reached. Check your connection.");
+    return { status: 0, data: null };
   }
-  if (r.status === 204) return undefined as T;
-  const data = await r.json().catch(() => null);
-  if (!r.ok) {
-    if (r.status === 401 && path !== "/auth/me" && path !== "/auth/login") window.dispatchEvent(new Event("uplinko:signed-out"));
-    throw new ApiError(r.status, ...describe(data?.detail, r.status));
+  return { status: r.status, data: r.status === 204 ? null : await r.json().catch(() => null) };
+};
+let transport = browser;
+/** The desktop client sends the same requests through its own secure connection. */
+export const setTransport = (t: Transport) => { transport = t; };
+
+export async function api<T = unknown>(path: string, opt: Options = {}): Promise<T> {
+  const { status, data } = await transport(path, opt.method ?? (opt.body !== undefined || opt.form ? "POST" : "GET"), opt);
+  const detail = (data as { detail?: unknown } | null)?.detail;
+  if (status === 0) throw new ApiError(0, typeof detail === "string" ? detail : "The server cannot be reached. Check your connection.");
+  if (status === 204) return undefined as T;
+  if (status < 200 || status >= 300) {
+    if (status === 401 && path !== "/auth/me" && path !== "/auth/login") window.dispatchEvent(new Event("uplinko:signed-out"));
+    throw new ApiError(status, ...describe(detail, status), detail);
   }
   return data as T;
 }

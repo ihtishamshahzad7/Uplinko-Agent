@@ -1,5 +1,29 @@
 # Release notes
 
+## 1.3.1 (2026-12-27)
+
+Four corrections, no new features. No change to the database structure, and no stored data is changed by the upgrade.
+
+- **Secrets:** passwords, keys, SNMP communities and tokens are removed before text reaches the AI, the search, chat histories or logs. Uploading a file that contains some gives a warning. `sudo uplinko-agent redact-secrets` reports what older versions stored; with `--apply` it cleans it, after a verified backup
+- **Spoken secrets:** removed from the transcript, with a warning; the recording is deleted
+- **"Saved" is true:** "Remember that …" in the chat is stored by the server and confirmed only after it was read back from the database. The model can no longer claim that it saved something
+- **AI in its own process:** the new container `ai` answers AI and speech requests one after the other and in turn between users, with a limit for each. Other pages and monitoring do not wait for it
+- `sudo uplinko-agent verify-backup` restores the newest backup into a temporary database and compares it. `upgrade.sh` does this before it changes anything
+- Search words no longer appear in the access logs
+
+Windows program 1.0.1 shows the new warnings. 1.0.0 keeps working.
+
+## 1.3.0 (2026-12-27)
+
+What the Windows program needs, as small additions. The browser client works as before, and upgrading from 1.2.0 keeps all data (migration `0005` adds one table).
+
+- `sudo uplinko-agent client-access`: address, certificate fingerprint and readiness check for the Windows program
+- Text of PDF and Word documents is searchable, and readable with `GET /documents/{id}/text`
+- `GET /sync`, `GET /interfaces`, `GET /backup-intelligence`, `POST /onboarding/propose` and `/onboarding/save`
+- Optional request headers: `Idempotency-Key` stores a repeated request once, `X-Uplinko-Seen` refuses to overwrite a change that the user has not seen
+
+The Windows program has its own versions and notes: `client/desktop/RELEASE_NOTES.md`.
+
 ## 1.2.0 (2026-12-27)
 
 More protocols, service checks and a central schedule. Upgrading from 1.1.0 keeps all data and existing devices work as before.

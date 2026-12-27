@@ -76,9 +76,9 @@ def test_assistant_answers_from_tools(login, world, ai):
     c.post(f"/api/transmissions?group_id={world['a']}", json=draft())
     m = ai({"content": "", "tool_calls": [{"function": {"name": "get_primary_transmission", "arguments": {"client": "azam fiber"}}},
                                           {"function": {"name": "get_backup_transmission", "arguments": {"client": "azam fiber"}}}]},
-           {"content": "Done"})
+           {"content": "Both paths are shown."})
     r = c.post(f"/api/assistant/ask?group_id={world['a']}", json={"question": "Azam Fiber ki dono transmissions dikhao"}).json()
-    assert r["answer"] == "Done" and r["grounded"] and r["topologies"][0]["client"] == "Azam Fiber"
+    assert r["answer"] == "Both paths are shown." and r["grounded"] and r["topologies"][0]["client"] == "Azam Fiber"
     sent = [json.loads(x["content"]) for x in m.requests[1]["messages"] if x["role"] == "tool"]
     assert [s["vlan"] for s in sent] == [100, 200]
     assert {t["function"]["name"] for t in m.requests[0]["tools"]} == set(tools.REGISTRY)

@@ -132,6 +132,7 @@ def test_valid_requests_against_the_other_client_are_refused_too(two):
 def test_database_isolates_clients_even_with_wrong_groups(two):
     root, a, b = two
     fill(a)
+    a.post(f"/api/notes?group_id={a.gid}", json={"title": "kept answer"}, headers={"Idempotency-Key": "0123456789abcdef"})
     with system_session() as db:
         assert db.scalar(select(Location.tenant_id).where(Location.group_id == a.gid)) == a.tid  # set by the trigger
         tables = [t for (t,) in db.execute(text("select relname from pg_class where relkind='r' and relnamespace='public'::regnamespace and relrowsecurity"))]
@@ -142,8 +143,12 @@ def test_database_isolates_clients_even_with_wrong_groups(two):
         for t in tables:
             if t in ("groups", "tenants"):
                 continue
+            if t == "request_keys":  # server-only table: no user session sees a row of anybody
+                assert db.execute(text("select count(*) from request_keys")).scalar() == 0
+                continue
             assert db.execute(text(f"select count(*) from {t} where group_id = {a.gid}")).scalar() == 0, t
     with system_session() as db:  # and the new tables really had something to hide
+        assert db.execute(text("select count(*) from request_keys")).scalar() == 1
         for t in ("service_checks", "certificates", "measurements", "interface_samples", "syslog_messages", "collection_jobs"):
             assert db.execute(text(f"select count(*) from {t} where group_id = {a.gid} and tenant_id = {a.tid}")).scalar() > 0, t
     with _factory()() as db:

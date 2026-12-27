@@ -16,6 +16,7 @@ from sqlalchemy import insert, or_, select
 from ..core import runtime
 from ..core.config import get_settings
 from ..core.net import is_authorized
+from ..core.redact import setup_logging
 from ..database.session import system_session
 from ..models import Group, IpAddress, NetworkDevice, SyslogMessage, Tenant, now
 from .parse import parse
@@ -171,7 +172,7 @@ async def serve(r: Receiver, port: int, stop: asyncio.Event, host: str = "0.0.0.
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    setup_logging()
 
     async def run() -> None:
         stop = asyncio.Event()

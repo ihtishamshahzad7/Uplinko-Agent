@@ -1,6 +1,7 @@
 """Administration commands: python -m app.cli <command>"""
 import argparse
 import json
+import os
 import sys
 
 from sqlalchemy import delete, select
@@ -70,6 +71,26 @@ def benchmark() -> int:
     return 0
 
 
+def redact_secrets(apply: bool) -> int:
+    """Needs the database owner, because the application itself may not touch the change history."""
+    from sqlalchemy import create_engine
+
+    from .services.redact_stored import run
+    s = get_settings()
+    if not s.db_owner_password:
+        print("This needs the database owner. Run: sudo uplinko-agent redact-secrets", file=sys.stderr)
+        return 2
+    with create_engine(s.owner_db_url, hide_parameters=True).begin() as c:
+        r = run(c, apply, s.audio_dir)
+    for f in r["recordings"] if apply else []:
+        try:
+            os.unlink(f)
+        except FileNotFoundError:
+            pass
+    print(json.dumps(r, indent=2))
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="uplinko")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -81,7 +102,11 @@ def main() -> int:
     t.add_argument("file")
     sub.add_parser("benchmark", help="measure the language model")
     sub.add_parser("openapi", help="print the API description")
+    d = sub.add_parser("redact-secrets", help="find passwords and keys in stored text; --apply takes them out")
+    d.add_argument("--apply", action="store_true")
     args = p.parse_args()
+    if args.cmd == "redact-secrets":
+        return redact_secrets(args.apply)
     if args.cmd == "create-admin":
         return create_admin(args.username)
     if args.cmd == "has-admin":

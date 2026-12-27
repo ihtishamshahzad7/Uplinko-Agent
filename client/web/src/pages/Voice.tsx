@@ -6,7 +6,7 @@ import { useApp } from "../ctx";
 import { DraftEditor } from "../DraftEditor";
 import { Button, ErrorNote, Field, Note, Page } from "../ui";
 
-type Transcript = { session_id: number; text: string };
+type Transcript = { session_id: number; text: string; warning?: string };
 
 export function Voice() {
   const gid = useApp().group!.id, nav = useNavigate();
@@ -48,7 +48,7 @@ export function Voice() {
           <input ref={file} type="file" hidden accept="audio/*,video/webm" aria-label="Recording" onChange={(e) => { const f = e.target.files?.[0]; if (f) transcribe.mutate(f); e.target.value = ""; }} />
           {transcribe.isPending && <span role="status" className="text-muted">Turning speech into text. This can take a minute.</span>}
         </div>
-        {micError && <Note tone="warn">{micError}</Note>}<ErrorNote error={transcribe.error} />
+        {micError && <Note tone="warn">{micError}</Note>}<ErrorNote error={transcribe.error} />{session?.warning && <Note tone="warn">{session.warning}</Note>}
         <Field label="What was said" hint={session ? "Correct any names or numbers before you continue." : "You can also type or paste the description here."}>
           {(id) => <textarea id={id} dir="auto" rows={5} className="input text-[16px] leading-relaxed" value={text} onChange={(e) => setText(e.target.value)} placeholder="Azam Fiber's primary path goes from MikroTik One, ether1, to Cisco Switch One on VLAN 100. The backup goes from MikroTik Two to Cisco Switch Two on VLAN 200." />}</Field>
         <div className="flex flex-wrap items-center gap-3">

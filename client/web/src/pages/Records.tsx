@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { api, when, type Row } from "../api";
 import { useApp, useCanEdit, useGroupQuery } from "../ctx";
 import { custom, CustomList, RecordForm, saveRecord, type F, type Values } from "../RecordForm";
-import { Button, Confirm, Empty, ErrorNote, Loading, Modal, Page, Scroll, Severity } from "../ui";
+import { Button, Confirm, Empty, ErrorNote, Loading, Modal, Note, Page, Scroll, Severity } from "../ui";
 
 const opts = (r?: Row[]) => r?.map((x) => [x.id, x.name] as [number, string]);
 /** Fields that link a record to a customer or a device. */
@@ -40,12 +40,12 @@ export function Notes() {
   const gid = useApp().group!.id, can = useCanEdit(), refresh = useRefresh(), notes = useGroupQuery("/notes"), docs = useGroupQuery("/documents"), links = useLinks(), file = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState(""), [form, setForm] = useState<Values | null>(null), [del, setDel] = useState<{ path: string; name: string } | null>(null);
   const found = useGroupQuery<Row[]>(`/information?q=${encodeURIComponent(q.trim())}`, { enabled: q.trim().length > 1 });
-  const upload = useMutation({ mutationFn: (f: File) => { const d = new FormData(); d.append("file", f); return api(`/documents?group_id=${gid}`, { form: d }); }, onSuccess: refresh });
+  const upload = useMutation({ mutationFn: (f: File) => { const d = new FormData(); d.append("file", f); return api<{ warning?: string }>(`/documents?group_id=${gid}`, { form: d }); }, onSuccess: refresh });
   return (
     <Page title="Notes and documents" intro="Anything worth keeping. The assistant can find it again when you ask." actions={can && <><Button disabled={upload.isPending} onClick={() => file.current?.click()}>{upload.isPending ? "Uploading…" : "Upload document"}</Button><Button kind="main" onClick={() => setForm({})}>Write note</Button></>}>
       <input ref={file} type="file" hidden aria-label="Document" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
       <input className="input max-w-md" type="search" aria-label="Search notes, documents, incidents and services" placeholder="Search notes, documents, incidents, services" value={q} onChange={(e) => setQ(e.target.value)} />
-      <ErrorNote error={upload.error ?? notes.error ?? docs.error} />
+      <ErrorNote error={upload.error ?? notes.error ?? docs.error} />{upload.data?.warning && <Note tone="warn">{upload.data.warning}</Note>}
       {q.trim().length > 1 ? (found.data?.length ? <ul className="panel divide-y divide-line">{found.data.map((r) => <li key={r.kind + r.id} className="px-4 py-3"><p className="font-semibold">{r.title} <span className="font-normal text-muted">{r.kind}, {when(r.date)}</span></p><p className="text-[13px] whitespace-pre-wrap">{r.text}</p></li>)}</ul> : <p className="text-muted">{found.isPending ? "Searching…" : "Nothing found."}</p>) : (
         <>
           {notes.isPending ? <Loading /> : notes.data?.length ? <ul className="grid gap-3 md:grid-cols-2">{notes.data.map((n) => <li key={n.id} className="panel flex flex-col gap-2 p-4"><div className="flex items-start justify-between gap-3"><h2>{n.title}</h2>{can && <Actions onEdit={() => setForm(n)} onDelete={() => setDel({ path: `/notes/${n.id}`, name: n.title })} />}</div><p dir="auto" className="whitespace-pre-wrap">{n.body}</p><CustomList value={n.custom} /><p className="mt-auto text-[13px] text-muted">{[...n.tags, `changed ${when(n.updated_at)}`].join(", ")}</p></li>)}</ul> : <Empty>No notes yet.</Empty>}

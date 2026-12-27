@@ -7,14 +7,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from ..ai_engine import agent, ollama, tools
 from ..ai_engine.extract import extract
-from ..auth.deps import DB, Admin, Asker, Engineer, Viewer, check_group, owned, require
-from ..core import runtime
+from ..auth.deps import DB, Admin, Asker, Engineer, Viewer, check_group, fresh, owned, require
+from ..core import aiqueue, runtime
 from ..core.config import get_settings
+from ..core.once import OnceRoute
 from ..core.ratelimit import limiter
-from ..core.redact import redact
+from ..core.redact import redact, redact_count
 from ..integrations import librenms
 from ..models import (
     Alert,
@@ -43,13 +45,14 @@ from ..models import (
 from ..monitoring.correlate import assess
 from ..monitoring.worker import shared_devices
 from ..schemas.api import AskIn, TextIn
+from ..services import memory
 from ..services.audit import audit, row_dict
 from ..topology.engine import client_topology, group_topology
 from ..transmission import excel, service
 from ..transmission.drafts import TransmissionDraft, norm
 from ..voice_engine import engine as voice
 
-router = APIRouter()
+router = APIRouter(route_class=OnceRoute)
 
 
 def tx_dict(t: Transmission) -> dict:
@@ -85,6 +88,9 @@ def save_tx(group_id: int, body: TransmissionDraft, db: DB, user: Engineer, allo
             voice_session_id: int | None = None) -> dict:
     check_group(db, user, group_id)
     vs = owned(db, user, VoiceSession, voice_session_id, group_id) if voice_session_id else None
+    if user.seen is not None and (old := db.scalar(select(Transmission).join(Client).where(
+            Transmission.group_id == group_id, func.lower(Client.name) == body.client.strip().lower(), Transmission.name == (body.name.strip() or "Main")))):
+        fresh(db, user, old)
     t = service.save(db, user, group_id, body, "voice" if vs else "manual", allow_incomplete,
                      source_ref=f"Voice session {vs.id}" if vs else f"Entered by {user.username}")
     if vs:
@@ -96,6 +102,7 @@ def save_tx(group_id: int, body: TransmissionDraft, db: DB, user: Engineer, allo
 @router.delete("/transmissions/{tid}", status_code=204, tags=["transmissions"])
 def delete_tx(tid: int, db: DB, user: Engineer) -> None:
     t = owned(db, user, Transmission, tid)
+    fresh(db, user, t)
     audit(db, user, "delete", t, before=service.draft_of(t))
     db.delete(t)
     db.commit()
@@ -229,6 +236,11 @@ def commit_import(jid: int, db: DB, user: Engineer, skip_invalid: bool = False) 
 
 
 # ---------------------------------------------------------------- voice
+SPOKEN = ("You seem to have spoken a password or key. It was removed from the text, and the recording was deleted. "
+          "Do not speak or type secrets: store them under Secrets, and change this one if others could hear it.")
+TYPED = "Warning: your message seems to contain a password or key. It was removed before the AI and the chat history got it. Store it under Secrets, and change it if others may have seen it."
+
+
 @router.post("/voice/transcribe", status_code=201, tags=["voice"], dependencies=[Depends(require("assistant.use"))])
 def transcribe(group_id: int, db: DB, user: Engineer, file: Annotated[UploadFile, File()],
                ) -> dict:
@@ -241,11 +253,15 @@ def transcribe(group_id: int, db: DB, user: Engineer, file: Annotated[UploadFile
     vocab = [n for m in (NetworkDevice, Client, Location) for n in db.scalars(select(m.name).where(m.group_id == group_id).limit(25))]
     db.commit()
     try:
-        r = voice.transcribe(data, vocab)
+        with aiqueue.speech.turn(user.id):
+            r = voice.transcribe(data, vocab)
     except voice.VoiceError as e:
         raise HTTPException(422 if "model" not in str(e) else 503, str(e)) from None
+    r["text"], secrets = redact_count(r["text"], spoken=True)
     path = None
-    if runtime.system(db)["audio_retention_days"] > 0:
+    if secrets:
+        r["warning"] = SPOKEN  # and the recording is not kept, whatever the setting says: a sound file cannot be redacted
+    elif runtime.system(db)["audio_retention_days"] > 0:
         d = Path(s.audio_dir)
         d.mkdir(parents=True, exist_ok=True)
         path = d / f"{uuid.uuid4().hex}.audio"
@@ -255,7 +271,7 @@ def transcribe(group_id: int, db: DB, user: Engineer, file: Annotated[UploadFile
     db.add(vs)
     db.flush()
     db.add(VoiceTranscription(group_id=group_id, session_id=vs.id, owner_id=user.id, source="voice", raw_text=r["text"]))
-    audit(db, user, "voice_transcribe", vs, language=r["language"], seconds=r["duration"])
+    audit(db, user, "voice_transcribe", vs, language=r["language"], seconds=r["duration"], secret_detected=bool(secrets))
     db.commit()
     return {"session_id": vs.id, **r}
 
@@ -266,15 +282,18 @@ def voice_extract(group_id: int, body: TextIn, db: DB, user: Engineer, session_i
     if session_id:
         owned(db, user, VoiceSession, session_id, group_id)
     limiter.hit(f"ai:{user.id}", 30, 300)
+    text = redact(body.text)
+    db.commit()  # no database connection is held while waiting
     try:
-        r = extract(db, g, body.text)
+        with aiqueue.model.turn(user.id):
+            r = extract(db, g, text)
     except ollama.AIError as e:
         raise HTTPException(503, str(e)) from None
     if session_id:
         vs = db.get(VoiceSession, session_id)
         vs.status = "extracted"
         tr = db.scalar(select(VoiceTranscription).where(VoiceTranscription.session_id == session_id))
-        tr.corrected_text, tr.extraction = body.text, r
+        tr.corrected_text, tr.extraction = text, r
         db.commit()
     return r
 
@@ -348,17 +367,40 @@ def remember(db, user, g: Group, body: AskIn, r: dict) -> int | None:
     return c.id
 
 
+def _save_from_chat(db, user, g: Group, body: AskIn, text: str) -> dict:
+    r = {"tools": [], "client_ids": [], "extraction": None, "ai": True, "grounded": True, "topologies": [], "secret_removed": False, "save": {"ok": False}}
+    if not text:
+        r["answer"] = "Nothing was saved, because there is no text. Write it in the same message, for example: Remember that the spare router is in rack B4."
+    else:
+        r["save"] = memory.save(db, user, g.id, text)  # raises if the database does not confirm it
+        r["answer"] = memory.confirmation(r["save"], text)
+    try:
+        r["conversation_id"] = remember(db, user, g, body, r)
+    except SQLAlchemyError:  # the note is safe; only the chat itself was not kept
+        db.rollback()
+        r["conversation_id"] = None
+    return r
+
+
 @router.post("/assistant/ask", tags=["assistant"])
 def ask(group_id: int, body: AskIn, db: DB, user: Asker) -> dict:
     g = check_group(db, user, group_id)
     limiter.hit(f"ai:{user.id}", 30, 300)
     if body.conversation_id and owned(db, user, Conversation, body.conversation_id, group_id).owner_id != user.id:
         raise HTTPException(404, "Conversation not found")
+    if (text := memory.wanted(body.question)) is not None:
+        return _save_from_chat(db, user, g, body, text)
+    question, secrets = redact_count(body.question)
     ctx = tools.Ctx(db, user, group_id)
+    db.commit()  # no database connection is held while waiting
     try:
-        r = agent.ask(ctx, g, body.question, [h.model_dump() for h in body.history])
+        with aiqueue.model.turn(user.id):
+            r = agent.ask(ctx, g, question, [h.model_dump() for h in body.history])
     except ollama.AIError as e:
         raise HTTPException(503, str(e)) from None
+    r["secret_removed"] = bool(secrets)
+    if secrets:
+        r["answer"] += f"\n\n{TYPED}"
     r["conversation_id"] = remember(db, user, g, body, r)
     r["topologies"] = [client_topology(db, t) for t in db.scalars(select(Transmission).where(Transmission.client_id.in_(r["client_ids"][:3])))]
     return r

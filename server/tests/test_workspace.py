@@ -165,7 +165,7 @@ def test_questions_about_earlier_information(c, monkeypatch):
     assert "MikroTik-2" in sent and "Fibre cut at Alipur" in sent and "Old outage" not in sent and "Backup: VLAN" in sent
     assert not [x for x in ("hunter22", "hunter33", "hunter44") if x in sent]  # no password reaches the model
     chat = c.get(f"/api/conversations/{r['conversation_id']}").json()
-    assert [x["role"] for x in chat["messages"]] == ["user", "assistant"] and "hunter44" not in str(chat) and chat["messages"][1]["content"] == "Summary"
+    assert [x["role"] for x in chat["messages"]] == ["user", "assistant"] and "hunter44" not in str(chat) and chat["messages"][1]["content"].startswith("Summary\n\nWarning: your message seems to contain a password")
 
 
 def test_conversations_are_private_and_can_be_turned_off(c, login, monkeypatch):

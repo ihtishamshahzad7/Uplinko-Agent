@@ -3,6 +3,7 @@ from typing import Any
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
+from ..core.redact import clean
 from ..models import AuditLog, Group, User
 
 REDACT = {"content", "password", "password_hash", "secret", "secret_enc", "token_hash", "token", "privacy_enc", "privacy_secret"}
@@ -31,4 +32,4 @@ def audit(db: Session, user: User | None, action: str, obj: Any = None, group_id
         user_id=user.id if user else None, username=user.username if user else "system",
         group_id=gid, action=action,
         object_type=obj.__tablename__ if obj is not None else "", object_id=getattr(obj, "id", None),
-        detail={k: ("[redacted]" if k in REDACT else v) for k, v in detail.items()}))
+        detail=clean({k: ("[redacted]" if k in REDACT else v) for k, v in detail.items()})))  # the history cannot be edited, so no secret may enter it
