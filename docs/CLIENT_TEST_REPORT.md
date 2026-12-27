@@ -2,15 +2,17 @@
 
 Date: 2026-12-27
 
-1.0.1 adds the display of warnings and of the save status. The 23 end-to-end tests, the 17 page tests and the 12 Rust tests were repeated with it and passed. The Windows package was built and installed in Wine with 1.0.0 only.
+1.0.1 adds the display of warnings and of the save status. The 23 end-to-end tests, the 17 page tests and the 12 Rust tests were repeated with it and passed. The Windows package was tested in Wine with 1.0.0 only.
+
+GitHub built the 1.0.1 installer on its own Windows machine (commit `038f634`), then installed it silently, started the program, installed it again over itself and uninstalled it. All these checks passed, and the end-to-end tests passed there on Linux. The published file matches its checksum and contains a 64-bit program.
 
 **Real** means the real component. **Simulated** devices speak the RouterOS wire format; the **simulated** AI and speech models return prepared answers. Nothing here says anything about real network hardware, the real AI model or real speech recognition.
 
 ## Not tested yet
 
-- **The window on a real Windows.** It was tested on Linux, where the same program uses WebKitGTK instead of WebView2. The workflow `client.yml` installs, starts, upgrades and uninstalls the program on GitHub's Windows before it publishes a release; look at its result after the first push. A test by a person on Windows 10 and 11 is still needed.
+- **Signing in and working in the window on a real Windows.** The pages were tested on Linux, where the same program uses WebKitGTK instead of WebView2. On Windows only installation, start and removal were checked, by a script. A test by a person on Windows 10 and 11 is still needed.
+- An upgrade from an older version on real Windows; there was no earlier release to start from.
 - Microphone recording in the window (a prepared recording was uploaded), the Windows save dialog, SmartScreen, a signed installer, the installation of WebView2 on a computer without it.
-- The GitHub workflow itself: its commands were checked for syntax, but it has not run.
 - Real MikroTik, Cisco, Huawei and VSOL devices, Qwen3 and Whisper.
 
 ## The 20 required integration tests

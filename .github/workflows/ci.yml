@@ -18,10 +18,15 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
       - run: sudo apt-get update && sudo apt-get install -y snmpd snmp unbound chrony iputils-ping
+      # The tests start their own unbound and chronyd with settings in a temporary folder; Ubuntu's AppArmor profiles forbid that.
+      - run: sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.unbound /etc/apparmor.d/usr.sbin.chronyd || true
       - run: pip install --require-hashes -r requirements.txt && pip install pytest ruff pip-audit
       - run: PGPASSWORD=o psql -h 127.0.0.1 -U uplinko_owner uplinko_test -c "CREATE ROLE uplinko_app LOGIN PASSWORD 'a'"
       - run: ruff check .
-      - run: pytest
+      - name: pytest, with the names of failed tests on the summary page
+        shell: bash
+        run: |
+          pytest --tb=short | tee /tmp/pytest.log || { grep -E '^(FAILED|ERROR) ' /tmp/pytest.log | head -9 | sed 's/^/::error::/'; exit 1; }
       - run: pip-audit -r requirements.txt --disable-pip
   web:
     runs-on: ubuntu-24.04
