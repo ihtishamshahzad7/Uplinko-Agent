@@ -231,7 +231,7 @@ def commit_import(jid: int, db: DB, user: Engineer, skip_invalid: bool = False) 
 # ---------------------------------------------------------------- voice
 @router.post("/voice/transcribe", status_code=201, tags=["voice"], dependencies=[Depends(require("assistant.use"))])
 def transcribe(group_id: int, db: DB, user: Engineer, file: Annotated[UploadFile, File()],
-               language: Annotated[str, Form(pattern="^(|ur|hi|en)$")] = "") -> dict:
+               ) -> dict:
     check_group(db, user, group_id)
     limiter.hit(f"voice:{user.id}", 20, 300)
     s = get_settings()
@@ -241,7 +241,7 @@ def transcribe(group_id: int, db: DB, user: Engineer, file: Annotated[UploadFile
     vocab = [n for m in (NetworkDevice, Client, Location) for n in db.scalars(select(m.name).where(m.group_id == group_id).limit(25))]
     db.commit()
     try:
-        r = voice.transcribe(data, language, vocab)
+        r = voice.transcribe(data, vocab)
     except voice.VoiceError as e:
         raise HTTPException(422 if "model" not in str(e) else 503, str(e)) from None
     path = None
@@ -284,8 +284,7 @@ def monitor_state(db) -> dict:
     """Whether the monitoring service itself is alive. If it stopped, every status on screen may be outdated."""
     w = runtime.read(db, "worker")
     age = (now() - datetime.fromisoformat(w["at"])).total_seconds() if w else None
-    return {"running": age is not None and age < 600, "last_seen": w["at"] if w else None, "devices": w["devices"] if w else 0,
-            "seconds": w["seconds"] if w else None}
+    return {"running": age is not None and age < 600, "last_seen": w["at"] if w else None, **{k: w.get(k, 0) if w else 0 for k in ("scheduled", "failing", "behind_seconds")}}
 
 
 @router.get("/monitoring/overview", tags=["monitoring"])

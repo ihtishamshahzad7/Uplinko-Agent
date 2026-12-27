@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app.connectors import collect
+from app.connectors import cli, collect
 from app.connectors.base import AuthError, ConnectorError, FingerprintMismatch, Target, parse_vlan_list
 from app.connectors.cisco import connector as cisco
 from app.connectors.mikrotik.connector import ping_from_router
@@ -87,8 +87,7 @@ class FakeSSH:
 
 
 def test_cisco_collection(monkeypatch):
-    import netmiko
-    monkeypatch.setattr(netmiko, "ConnectHandler", FakeSSH)
+    monkeypatch.setattr(cli, "connect", lambda device_type, **kw: FakeSSH(**kw))
     monkeypatch.setattr(cisco, "host_key_fingerprint", lambda t: "ssh-sha256:abc")
     f = collect("ssh", Target("10.0.0.3", "ro", "pw", vendor="cisco_ios"))
     assert f.identity == "Cisco-SW1" and f.model.startswith("WS-C2960X") and f.os_version == "15.2(4)E8"
@@ -104,8 +103,7 @@ def test_cisco_collection(monkeypatch):
 
 
 def test_changed_host_key_blocks_login(monkeypatch):
-    import netmiko
-    monkeypatch.setattr(netmiko, "ConnectHandler", lambda **k: pytest.fail("password must not be sent"))
+    monkeypatch.setattr(cli, "connect", lambda *a, **k: pytest.fail("password must not be sent"))
     monkeypatch.setattr(cisco, "host_key_fingerprint", lambda t: "ssh-sha256:new")
     with pytest.raises(FingerprintMismatch):
         collect("ssh", Target("10.0.0.3", "ro", "pw", vendor="cisco_ios", fingerprint="ssh-sha256:old"))
@@ -144,12 +142,11 @@ def test_timeout_is_an_error_not_a_hang():
 
 
 def test_cisco_login_refused(monkeypatch):
-    import netmiko
     from netmiko.exceptions import NetmikoAuthenticationException
 
-    def refuse(**kw):
+    def refuse(*a, **kw):
         raise NetmikoAuthenticationException("x")
-    monkeypatch.setattr(netmiko, "ConnectHandler", refuse)
+    monkeypatch.setattr(cli, "connect", refuse)
     monkeypatch.setattr(cisco, "host_key_fingerprint", lambda t: "k")
     with pytest.raises(AuthError):
         collect("ssh", Target("10.0.0.3", vendor="cisco_ios"))
@@ -165,8 +162,8 @@ def test_cisco_route_lookup():
 
 
 def test_unknown_vendor_and_method():
-    with pytest.raises(ConnectorError, match="only available for Cisco"):
-        collect("ssh", Target("10.0.0.1", vendor="mikrotik"))
+    with pytest.raises(ConnectorError, match="not available for this vendor"):
+        collect("ssh", Target("10.0.0.1", vendor="vsol_olt"))
     with pytest.raises(ConnectorError):
         collect("telnet", Target("10.0.0.1"))
 

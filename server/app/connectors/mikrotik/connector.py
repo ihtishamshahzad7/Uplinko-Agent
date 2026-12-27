@@ -97,7 +97,7 @@ def collect(target: Target, tls: bool, full: bool = True) -> Facts:
                        "=.proplist=interface,identity,interface-name,address,platform,board")[:500]:
             if r.get("identity"):
                 f.neighbors.append(Neighbor(r.get("interface", "").split(",")[0], r["identity"], r.get("interface-name", ""),
-                                            r.get("address", ""), r.get("platform") or r.get("board", "")))
+                                            r.get("address", ""), r.get("platform") or r.get("board", ""), "mndp"))
         return f
 
 

@@ -41,11 +41,42 @@ snmp-server group UPLINKO v3 priv
 snmp-server user uplinko UPLINKO v3 auth sha-2 256 AUTH-PASSWORD priv aes 128 PRIVACY-PASSWORD
 ```
 
-The server uses SHA-256 for authentication. IOS versions that offer only `auth sha` (SHA-1) cannot be read with SNMPv3 either; use SNMP v2c inside a tunnel for those.
+If the IOS version offers only `auth sha`, choose SHA-1 for this device in the web page. If it offers no SNMPv3 at all, use SNMP v2c inside a tunnel. Telnet is the last resort; see [PROTOCOLS.md](PROTOCOLS.md).
+
+## MikroTik over SNMPv3 or SSH
+
+Only if the API cannot be used. RouterOS offers SHA-1 with AES for SNMPv3, so choose **SHA-1** and **AES-128** in the web page. The user name is the name of the community.
+
+```routeros
+/snmp/community/add name=uplinko security=private read-access=yes write-access=no addresses=SERVER-IP/32 authentication-protocol=SHA1 authentication-password="AUTH-PASSWORD" encryption-protocol=AES encryption-password="PRIVACY-PASSWORD"
+/snmp/set enabled=yes
+```
+
+For SSH, the account needs the policy `read,ssh`.
+
+## Huawei VRP
+
+Create a user with SSH service at level 1 (monitoring). Only `display` commands are sent.
 
 ## SNMP (OLTs and other vendors)
 
-Choose **SNMPv3** where the device supports it with SHA-256 and AES-128, otherwise **SNMP v2c** with a read-only community inside a management network or tunnel. Interfaces, state, error counters, name and uptime are read, and VLANs if the device supports the standard Q-BRIDGE table. Limit SNMP to SERVER-IP on the device.
+Choose **SNMPv3** with authentication and encryption where the device supports it, otherwise **SNMP v2c** with a read-only community inside a management network or tunnel. SNMP v1 is for devices that know nothing else. Limit SNMP to SERVER-IP on the device. For a Huawei OLT, SNMP also gives the number of ONTs in total and online.
+
+## Sending logs to the server
+
+Turn on log collection first (`--syslog-port 514`).
+
+```routeros
+/system/logging/action/add name=uplinko target=remote remote=SERVER-IP remote-port=514
+/system/logging/add topics=info action=uplinko
+/system/logging/add topics=warning action=uplinko
+/system/logging/add topics=error action=uplinko
+/system/logging/add topics=critical action=uplinko
+```
+
+Cisco IOS: `logging host SERVER-IP` and `logging trap notifications`. Huawei VRP: `info-center loghost SERVER-IP`.
+
+The sender address must be the device's management address, or another address that was read from this device.
 
 ## WireGuard for remote sites
 

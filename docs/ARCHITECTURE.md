@@ -21,10 +21,15 @@ host timer: wg show all dump ──(secret columns removed)──> /run/uplinko-
 | `connectors/` | Read-only device access; the only code that talks to devices |
 | `discovery/collector.py` | Authorized-network gate, storing what a device reported |
 | `monitoring/correlate.py` | Status rules as pure functions |
-| `monitoring/worker.py` | Polling loop per group, backup check when a primary fails |
+| `monitoring/scheduler.py` | Central schedule with leases, one row for each device and check |
+| `monitoring/worker.py` | Runs what is due, then evaluates paths and alerts; checks the backup when a primary fails |
+| `monitoring/measure.py` | Traffic rates from counters, stored measurements |
+| `connectors/` | One module for each protocol; `connectors/snmp/profile_files` holds the vendor profiles |
+| `checks/` | Ping, TCP, HTTP, TLS, DNS and NTP checks, certificates and renewal reminders |
+| `syslog/` | Optional log receiver, its own container |
 | `monitoring/recorder.py` | Checks, events and status history |
 | `alerts/engine.py` | Alert lifecycle; a unique index prevents duplicates |
-| `ai_engine/tools.py` | The 23 functions the model may call |
+| `ai_engine/tools.py` | The 27 functions the model may call |
 | `ai_engine/extract.py` | Speech or text to draft, with a check that numbers were really said |
 | `wireguard/status.py` | Key validation, overlap check, handshake rules |
 | `api/tenants.py` | Client accounts, for the administrator only |
@@ -49,7 +54,7 @@ A network without an account belongs to your own team. The database trigger `set
 - **Own RouterOS client.** The protocol is small, the usual library is GPL, and this way only an allow-list of read commands can be sent.
 - **NetBox and LibreNMS** are not bundled. The data model follows NetBox's ideas (sites, devices, interfaces, VLANs, prefixes, tenancy). LibreNMS can be connected and is optional.
 
-- **No task queue product.** One worker with a schedule per group is enough for this load and leaves fewer parts to operate. Everything it learns is stored in PostgreSQL.
+- **No task queue product.** The schedule is a table in PostgreSQL with leases. That is enough for this load, allows more than one worker, and leaves fewer parts to operate. Everything it learns is stored in PostgreSQL.
 - **Monitoring does not need the AI.** The worker never calls Ollama or the speech engine.
 
 ## Data that is kept
@@ -65,4 +70,4 @@ cd server && python3.12 -m venv .venv && .venv/bin/pip install -r requirements.t
 cd ../client/web && npm ci && npm test && npm run dev
 ```
 
-A new group-owned table needs a migration that also enables row-level security, as in `migrations/versions/0003_client_accounts.py`.
+A new group-owned table needs a migration that also enables row-level security, as in `migrations/versions/0004_protocols_and_scheduler.py`.

@@ -1,5 +1,6 @@
 """Vendor-neutral result of a read-only collection."""
 from dataclasses import dataclass, field
+from typing import Any
 
 
 class ConnectorError(Exception):
@@ -23,6 +24,8 @@ class Interface:
     admin_up: bool | None = None
     oper_up: bool | None = None
     vlans: list[int] = field(default_factory=list)
+    speed_bps: int | None = None
+    counter_bits: int = 64
     counters: dict[str, int] = field(default_factory=dict)  # rx_bytes, tx_bytes, rx_errors, tx_errors, rx_drops, tx_drops, link_downs
 
 
@@ -33,6 +36,7 @@ class Neighbor:
     remote_interface: str = ""
     address: str = ""
     platform: str = ""
+    protocol: str = ""  # lldp, cdp, mndp
 
 
 @dataclass
@@ -60,6 +64,7 @@ class Facts:
     arp: list[dict[str, str]] = field(default_factory=list)
     route_checks: dict[str, str | None] = field(default_factory=dict)  # requested prefix -> next hop, or None if absent
     warnings: list[str] = field(default_factory=list)
+    health: dict[str, Any] = field(default_factory=dict)  # temperature, serial and other values without a column
     fingerprint: str = ""
     full: bool = False  # VLANs, routes and neighbours were collected too
 
@@ -74,6 +79,7 @@ class Target:
     fingerprint: str = ""  # pinned on first contact
     vendor: str = "other"
     privacy_secret: str = ""                             # SNMPv3 only
+    options: dict[str, Any] = field(default_factory=dict)  # per-device settings, such as SNMPv3 algorithms
     prefixes: list[str] = field(default_factory=list)    # client LANs whose routes should be looked up
 
 

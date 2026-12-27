@@ -9,7 +9,7 @@ from sqlalchemy.exc import ProgrammingError
 
 from app.database.session import _factory, set_scope, system_session
 from app.main import app
-from app.models import AuditLog, Document, Group, Location, Secret, Tenant
+from app.models import AuditLog, Certificate, CollectionJob, Document, Group, InterfaceSample, Location, Measurement, Secret, SyslogMessage, Tenant, now
 from app.monitoring import worker
 
 from .conftest import PASSWORD, draft
@@ -61,7 +61,13 @@ def fill(c):
         "documents": c.post(f"/api/documents?group_id={g}", files={"file": ("a.txt", mark.encode())}).json()["id"],
         "topology/snapshots": c.post(f"/api/topology/snapshots?group_id={g}", json={"label": mark}).json()["id"],
         "imports": c.post(f"/api/imports?group_id={g}", files={"file": ("a.csv", f"Group,Client name,Primary router\nMain network,{mark},R1\n".encode())}).json()["id"],
-        "groups": g}
+        "checks": post("/checks", name=mark, kind="http", host="192.0.2.7")["id"], "groups": g}
+    with system_session() as db:  # what the monitoring service would have written
+        common = {"group_id": g}
+        db.add_all([Certificate(**common, host=mark, port=443, fingerprint="f", not_before=now(), not_after=now()), Measurement(**common, target_type="device", target_id=dev, metric="cpu_load", value=1),
+                    Measurement(**common, target_type="check", target_id=ids["checks"], metric="response_ms", value=1), InterfaceSample(**common, device_id=dev, interface_name=mark, seconds=300, rx_bps=1),
+                    SyslogMessage(**common, device_id=dev, source_ip="192.0.2.7", message=mark), CollectionJob(**common, target_type="device", target_id=dev, last_error=mark, next_run_at=now())])
+        db.commit()
     ask = c.post(f"/api/assistant/ask?group_id={g}", json={"question": f"{mark} client"}).json()
     ids["conversations"] = ask["conversation_id"]
     iface = c.put(f"/api/devices/{dev}/interfaces", json={"name": mark, "addresses": ["10.1.1.1/24"]}).json()["id"]
@@ -94,7 +100,7 @@ def test_every_route_refuses_the_other_client(two):
             assert r.status_code in (403, 404, 422), (method, path, r.status_code, r.text[:200])
             assert "TOPSECRET" not in r.text, (method, path)
             worker_events.append(path)
-    assert seen > 80  # the walk really covered the API
+    assert seen > 92  # the walk really covered the API
     # nothing of A was changed or removed by the attempts
     assert a.get(f"/api/clients/{ids['clients']}/transmission").json()["client"]["name"] == "TOPSECRET-A client"
     assert a.get(f"/api/notes?group_id={a.gid}").json()[0]["title"] == "TOPSECRET-A"
@@ -106,7 +112,7 @@ def test_valid_requests_against_the_other_client_are_refused_too(two):
     ids, _ = fill(a)
     bodies = {"notes": {"title": "x"}, "secrets": {"name": "x"}, "incidents": {"title": "x"}, "reminders": {"title": "x", "due_at": "2030-01-01T00:00:00Z"}, "services": {"name": "x"},
               "locations": {"name": "x"}, "clients": {"name": "x"}, "organizations": {"name": "x"}, "devices": {"name": "x"}, "lans": {"cidr": "10.0.0.0/8"}, "groups": {"name": "x"},
-              "wireguard/sites": {"name": "x"}}
+              "wireguard/sites": {"name": "x"}, "checks": {"name": "x", "kind": "http", "host": "192.0.2.1"}}
     for k, body in bodies.items():
         assert b.put(f"/api/{k}/{ids[k]}", json=body).status_code == 404, k
         if k != "groups":
@@ -129,7 +135,7 @@ def test_database_isolates_clients_even_with_wrong_groups(two):
     with system_session() as db:
         assert db.scalar(select(Location.tenant_id).where(Location.group_id == a.gid)) == a.tid  # set by the trigger
         tables = [t for (t,) in db.execute(text("select relname from pg_class where relkind='r' and relnamespace='public'::regnamespace and relrowsecurity"))]
-    assert len(tables) >= 38
+    assert len(tables) >= 44 and {"service_checks", "certificates", "measurements", "interface_samples", "syslog_messages", "collection_jobs"} <= set(tables)
     with _factory()() as db:
         # Suppose a bug put A's group into B's session: the tenant rule still hides everything.
         set_scope(db, [a.gid, b.gid], False, b.tid)
@@ -137,6 +143,11 @@ def test_database_isolates_clients_even_with_wrong_groups(two):
             if t in ("groups", "tenants"):
                 continue
             assert db.execute(text(f"select count(*) from {t} where group_id = {a.gid}")).scalar() == 0, t
+    with system_session() as db:  # and the new tables really had something to hide
+        for t in ("service_checks", "certificates", "measurements", "interface_samples", "syslog_messages", "collection_jobs"):
+            assert db.execute(text(f"select count(*) from {t} where group_id = {a.gid} and tenant_id = {a.tid}")).scalar() > 0, t
+    with _factory()() as db:
+        set_scope(db, [a.gid, b.gid], False, b.tid)
         assert db.scalars(select(Group.id)).all() == [b.gid] and db.scalars(select(Tenant.id)).all() == [b.tid]
         with pytest.raises(ProgrammingError, match="row-level security"):
             db.add(Location(group_id=a.gid, name="planted"))

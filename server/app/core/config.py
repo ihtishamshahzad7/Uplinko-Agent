@@ -1,6 +1,5 @@
 from functools import lru_cache
 
-from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -32,7 +31,6 @@ class Settings(BaseSettings):
     whisper_model: str = "small"
     whisper_dir: str = "/data/whisper"
     whisper_threads: int = 6
-    whisper_default_language: str = ""        # "", "ur", "hi", "en"
     audio_dir: str = "/data/audio"
     audio_retention_days: int = 0             # 0 = delete right after transcription
     max_audio_mb: int = 25
@@ -48,18 +46,15 @@ class Settings(BaseSettings):
     wg_status_file: str = "/run/uplinko-wg/status.json"
     wg_handshake_max_age: int = 180
 
+    syslog_enabled: bool = False              # set by the installer together with SYSLOG_PORT
+    syslog_listen_port: int = 5514            # inside the container
+    syslog_rate_per_source: int = 50          # messages per second that one device may send for long
+
     control_dir: str = "/control"             # requests to the host for backup and restore
 
     librenms_url: str = ""
     librenms_token: str = ""
     librenms_verify_tls: bool = True
-
-    @field_validator("whisper_default_language")
-    @classmethod
-    def _lang(cls, v: str) -> str:
-        if v not in ("", "ur", "hi", "en"):
-            raise ValueError("whisper_default_language must be empty, ur, hi or en")
-        return v
 
     def _url(self, user: str, password: str) -> URL:
         return URL.create("postgresql+psycopg", user, password, self.db_host, self.db_port, self.db_name)

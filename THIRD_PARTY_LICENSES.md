@@ -20,6 +20,7 @@ Full license texts are in each package. Uplinko Agent uses them unmodified. LGPL
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
 | ctranslate2 | 4.9.5 | MIT |
 | defusedxml | 0.7.1 | PSFL; Python Software Foundation License |
+| dnspython | 2.9.2 | ISC |
 | et_xmlfile | 2.0.0 | MIT; MIT License |
 | fastapi | 0.168.5 | MIT |
 | faster-whisper | 1.2.1 | MIT; MIT License |
@@ -84,7 +85,6 @@ Full license texts are in each package. Uplinko Agent uses them unmodified. LGPL
 |---|---|---|
 | @fontsource/ibm-plex-mono | 6.0.1 | OFL-1.1 |
 | @fontsource/ibm-plex-sans | 6.0.1 | OFL-1.1 |
-| @fontsource/ibm-plex-sans-arabic | 6.0.0 | OFL-1.1 |
 | @tanstack/query-core | 5.108.11 | MIT |
 | @tanstack/react-query | 5.108.11 | MIT |
 | @types/d3-color | 3.1.3 | MIT |

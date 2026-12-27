@@ -1,0 +1,24 @@
+# Added only if SYSLOG_PORT is set: receives log messages from devices, UDP and TCP.
+# Reads the same settings as the other application containers, and has no other published port.
+services:
+  syslog:
+    image: uplinko-agent-server:1.2.0
+    env_file: ["${UPLINKO_ENV_FILE:-/etc/uplinko-agent/uplinko.env}"]
+    environment: { DB_OWNER_PASSWORD: "" }
+    command: ["python", "-m", "app.syslog.receiver"]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 512m
+    ports: ["${BIND_ADDRESS:-0.0.0.0}:${SYSLOG_PORT}:5514/udp", "${BIND_ADDRESS:-0.0.0.0}:${SYSLOG_PORT}:5514/tcp"]
+    networks: [data, app]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time()-os.path.getmtime('/tmp/uplinko-syslog.heartbeat') > 60)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 40s
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }

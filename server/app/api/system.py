@@ -21,6 +21,7 @@ from ..models import Alert, Client, Location, MonitoringConfig, Transmission, no
 from ..schemas.api import AckIn, MonitoringIn, RestoreIn, SystemIn
 from ..services.audit import audit, diff, row_dict
 from ..voice_engine import engine as voice
+from .checks import syslog_status
 from .network import monitor_state
 
 router = APIRouter()
@@ -105,7 +106,7 @@ def set_system_settings(body: SystemIn, db: DB, user: Admin) -> dict:
 @router.get("/system/status", tags=["system"])
 def system_status(db: DB, user: Viewer) -> dict:
     return {"ai": ollama.status(), "voice": {"model": get_settings().whisper_model, "installed": voice.installed()}, "monitor": monitor_state(db),
-            "voice_language": runtime.system(db)["voice_language"], "librenms": librenms.enabled()}
+            "librenms": librenms.enabled()}
 
 
 def _memory() -> dict:
@@ -124,7 +125,7 @@ def system_health(db: DB, user: Admin) -> dict:
             "ai": ollama.status(), "voice": {"model": get_settings().whisper_model, "installed": voice.installed()},
             "server": {"cpus": os.cpu_count(), "load": os.getloadavg()[0], "memory": _memory(),
                        "disk": {"total_gb": round(disk.total / 1e9), "used_pct": round(100 * disk.used / disk.total)}},
-            "librenms": librenms.enabled(), "backup": _backup_state()}
+            "librenms": librenms.enabled(), "syslog": syslog_status(db, user), "backup": _backup_state()}
 
 
 # ---------------------------------------------------------------- backup and restore

@@ -17,6 +17,7 @@ need_install() { [[ -f $ENV_FILE && -d $APP_DIR ]] || die "Uplinko Agent is not 
 compose() {
   local files=(-f "$APP_DIR/docker-compose.yml")
   [[ -z $(setting HTTP_PORT) ]] || files+=(-f "$APP_DIR/deployment/docker/http-port.yml")
+  [[ -z $(setting SYSLOG_PORT) ]] || files+=(-f "$APP_DIR/deployment/docker/syslog.yml")
   docker compose --project-directory "$APP_DIR" --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 # Reads one setting without executing the file.

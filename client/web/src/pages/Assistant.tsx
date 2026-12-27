@@ -29,12 +29,12 @@ export function Assistant() {
   const fresh = () => { setTurns([]); setChat(null); };
   const send = (q: string) => { if (q.trim().length < 2 || ask.isPending) return; setTurns((t) => [...t, { q: q.trim() }]); setText(""); ask.mutate(q.trim()); };
   return (
-    <Page title="Ask the agent" intro="Ask in English, Urdu or Roman Urdu. Answers come from recorded data and monitoring results of the selected network. Chats are saved for you only; passwords and keys are removed first.">
+    <Page title="Ask the agent" intro="Answers come from recorded data and monitoring results of the selected network. Chats are saved for you only; passwords and keys are removed first.">
       {(!!saved.data?.length || turns.length > 0) && <details className="panel px-4 py-3"><summary className="font-semibold">Earlier chats <span className="font-normal text-muted">{saved.data?.length ?? 0}</span></summary>
         <ul className="mt-2 flex max-h-64 flex-col overflow-auto">{saved.data?.map((s) => <li key={s.id} className="flex items-center justify-between gap-3"><button className={`min-w-0 truncate py-1 text-left hover:underline ${s.id === chat ? "font-semibold" : ""}`} onClick={() => openChat(s.id)}>{s.title}</button><span className="flex shrink-0 items-center gap-2 text-[13px] text-muted">{when(s.updated_at)}<Button kind="quiet" onClick={async () => { await api(`/conversations/${s.id}`, { method: "DELETE" }).catch(setError); if (s.id === chat) fresh(); qc.invalidateQueries({ queryKey: ["g", group!.id, "/conversations"] }); }}>Delete</Button></span></li>)}</ul></details>}
       {turns.length > 0 && <Button className="self-start" onClick={fresh}>New chat</Button>}
       <ErrorNote error={error} />
-      {!turns.length && <div className="flex flex-wrap gap-2">{["What information is missing from my transmission plan?", "Mera primary path kya hai?", "Which incidents did I report last week?", "WireGuard tunnels ka status batao"].map((s) => <Button key={s} className="text-left whitespace-normal!" onClick={() => send(s)}>{s}</Button>)}</div>}
+      {!turns.length && <div className="flex flex-wrap gap-2">{["What information is missing from my transmission plan?", "What is the primary path of a customer?", "Which incidents did I report last week?", "Which certificates expire soon?"].map((s) => <Button key={s} className="text-left whitespace-normal!" onClick={() => send(s)}>{s}</Button>)}</div>}
       <div className="flex flex-col gap-6" aria-live="polite">
         {turns.map((t, i) => (
           <article key={i} className="flex flex-col gap-3">

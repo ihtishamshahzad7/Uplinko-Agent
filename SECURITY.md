@@ -10,8 +10,11 @@
 - Device passwords are encrypted (Fernet) and never returned. Changing a device's address deletes its saved password.
 - Device identity: SSH host keys and RouterOS certificates are pinned on first contact. If one changes, the password is not sent.
 - Devices are contacted only inside networks that an administrator authorized. Clients can only request addresses, and an overlap with another account is pointed out.
-- Connectors have a fixed list of read commands. There is no write command in the code.
-- The AI has 23 typed, audited, read-only tools. It has no SQL, shell or device access, and it never sees credentials or keys.
+- Connectors have a fixed list of read commands. There is no write command in the code. On SSH and Telnet sessions a filter at the connection refuses everything except read and terminal commands, also what the SSH library would send by itself.
+- Service checks connect to exactly the approved address that was found, so a changed DNS answer cannot redirect them. The server's own database, AI and web containers cannot be reached by a check, even if a wide network is approved.
+- Telnet needs an isolated network and an approval for each device, both from an administrator.
+- Log messages are kept only from known devices; passwords in them are removed.
+- The AI has 27 typed, audited, read-only tools. It has no SQL, shell or device access, and it never sees credentials or keys.
 - WireGuard private and preshared keys: configuration files are parsed in the browser and secrets are dropped there. The host's status reader removes them before writing.
 - Containers run without capabilities where possible, with a read-only file system, as a normal user (api, worker). The database and Ollama have no published port.
 - Backups are encrypted with AES-256.
@@ -30,7 +33,8 @@
 - **No second factor** at sign-in yet. This matters most when the page is open to the internet.
 - **Old Cisco software.** SSH servers that offer only SHA-1 are refused on purpose. See docs/DEVICE_SETUP.md for alternatives.
 - **First contact is trusted.** The key a device shows the first time is accepted. Make the first connection over a trusted path.
-- **SNMP v2c** has no encryption. Use it only inside a management network or tunnel.
+- **SNMP v1 and v2c, Telnet and syslog** have no encryption. Use them only inside a management network or tunnel. The sender of a UDP log message can be forged.
+- **Weak SNMPv3 algorithms** (MD5, SHA-1, DES) are available for old devices, but only if chosen for that device.
 - **Self-signed certificate** by default. Install your own to remove the browser warning.
 
 ## Report a problem

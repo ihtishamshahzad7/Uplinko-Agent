@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
+import { bits, ticks } from "../Chart";
 
 const user = { id: 1, username: "eng", full_name: "", role: "engineer", permissions: ["records.read", "alerts.ack", "records.write", "assistant.use", "monitoring.manage"], is_active: true, must_change_password: false, group_ids: [1, 2], tenant_id: null as number | null, tenant: null as string | null, last_login_at: null };
 const groups = [1, 2].map((id) => ({ id, name: id === 1 ? "Fiber Zone" : "Masjid Group", description: "", authorized_networks: ["10.10.0.0/16"], requested_networks: [], tenant_id: null, tenant: null, custom: {}, clients: 1, devices: 1, transmissions: 1 }));
@@ -185,4 +186,41 @@ test("own fields are sent with a record", async () => {
   fireEvent.change(screen.getByLabelText("Field 1 value"), { target: { value: "B4" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(calls.find((c) => c.url.startsWith("/notes?") && c.method === "POST")?.body).toMatchObject({ title: "Joint 7", custom: { Rack: "B4" } }));
+});
+
+const check = (over = {}) => ({ id: 7, name: "Portal", kind: "https", host: "portal.example.net", port: null, options: { contains: "Welcome" }, state: "DOWN", evidence: "HTTP 500 instead of 200-399", enabled: true, response_ms: 41.5, interval_seconds: 300, timeout_seconds: 10, down_after_failures: 3,
+  device_id: null, client_id: null, last_checked_at: null, last_success_at: null, custom: {}, details: { address: "10.10.0.5", assessment: { protocols: { "TLS 1.0": true, "TLS 1.2": true }, weak_ciphers: ["RSA_RC4_128_SHA"] } }, job: null, ...over });
+
+test("a service check shows its result, history and weak encryption", async () => {
+  routes["/checks/7"] = check(); routes["/checks/7/history"] = { step: 900, metrics: { response_ms: [{ t: 1000, avg: 40, min: 1, max: 60 }, { t: 1900, avg: 80, min: 1, max: 90 }] } };
+  open("/checks/7");
+  expect(await screen.findByText("HTTP 500 instead of 200-399")).toBeTruthy();
+  expect(screen.getByText(/RSA_RC4_128_SHA/)).toBeTruthy();
+  expect((await screen.findByRole("img", { name: /Response time/ })).querySelectorAll("path").length).toBeGreaterThan(1);
+  expect(within(screen.getByRole("figure")).getAllByText("80 ms").length).toBeGreaterThan(0); // also readable as a table
+});
+
+test("the check form sends only the fields that belong to the kind", async () => {
+  routes["/checks?"] = []; routes["/checks?group_id=1"] = [];
+  open("/checks");
+  fireEvent.click(await screen.findByRole("button", { name: "Add service check" }));
+  fireEvent.change(await screen.findByLabelText("What to check"), { target: { value: "dns" } });
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Resolver" } });
+  fireEvent.change(screen.getByLabelText("Address or host name"), { target: { value: "10.10.0.53" } });
+  fireEvent.change(screen.getByLabelText("Name to resolve"), { target: { value: "www.example.net" } });
+  expect(screen.queryByLabelText("Page")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.find((c) => c.url.startsWith("/checks?") && c.method === "POST")?.body).toMatchObject({ name: "Resolver", kind: "dns", host: "10.10.0.53", port: null, options: { query: "www.example.net", record: "A" } }));
+});
+
+test("the interface is English only and offers no language choice", async () => {
+  open("/voice");
+  await screen.findByRole("heading", { name: "Teach by voice" });
+  expect(screen.queryByLabelText("Spoken language")).toBeNull();
+  expect(document.body.textContent).not.toMatch(/Urdu|Hindi|[\u0600-\u06FF\u0900-\u097F]/);
+});
+
+test("chart axis and traffic units are clean", () => {
+  expect(ticks(87)).toEqual([0, 50, 100]); expect(ticks(4)).toEqual([0, 1, 2, 3, 4]); expect(ticks(0)).toEqual([0, 1]);
+  expect([bits(950), bits(1_500_000), bits(2_000_000_000), bits(null)]).toEqual(["950 bit/s", "1.50 Mbit/s", "2 Gbit/s", "not known"]);
 });

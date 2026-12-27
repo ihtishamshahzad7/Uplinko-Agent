@@ -10,7 +10,9 @@ case $cmd in
   status) exec bash "$S/health-check.sh" ;;
   start) compose up -d ;;
   stop) compose stop ;;
-  restart) compose up -d --force-recreate api worker web ;;
+  restart)
+    parts=(api worker web); [[ -z $(setting SYSLOG_PORT) ]] || parts+=(syslog)
+    compose up -d --force-recreate "${parts[@]}" ;;
   logs) compose logs --tail 200 -f "$@" ;;
   models) exec bash "$S/models.sh" ;;
   backup) exec bash "$S/backup.sh" ;;
@@ -25,19 +27,18 @@ case $cmd in
     compose exec -T api python -m app.cli benchmark ;;
   test-voice)
     f=${1:?Give an audio file}
-    # shellcheck disable=SC2016
-    compose exec -T api sh -c 'cat > /tmp/audio && python -m app.cli transcribe /tmp/audio --language "$1"; rm -f /tmp/audio' _ "${2:-}" < "$f" ;;
+    compose exec -T api sh -c 'cat > /tmp/audio && python -m app.cli transcribe /tmp/audio; rm -f /tmp/audio' < "$f" ;;
   *) cat <<'T'
 sudo uplinko-agent COMMAND
   status                     health of every part
   start | stop | restart     control the services
-  logs [api|worker|web|db|ollama]
+  logs [api|worker|web|db|ollama|syslog]
   models                     download the AI and speech models
   backup                     write an encrypted backup now
   restore FILE               replace the data with a backup
   reset-admin [USERNAME]     new temporary administrator password
   benchmark                  measure the AI model on this server
-  test-voice FILE [ur|hi|en] transcribe a recording and show how long it took
+  test-voice FILE            transcribe a recording and show how long it took
   wireguard                  manage this server's own tunnel interface
   uninstall [--delete-data]
 T

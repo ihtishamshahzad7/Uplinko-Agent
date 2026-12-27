@@ -1,5 +1,25 @@
 # Release notes
 
+## 1.2.0 (2026-12-27)
+
+More protocols, service checks and a central schedule. Upgrading from 1.1.0 keeps all data and existing devices work as before.
+
+**Protocols**
+- SNMP v1; SNMPv3 with selectable algorithms; speed, discards, addresses, LLDP and CDP over SNMP; vendor profiles for MikroTik, Cisco, Huawei VRP and Huawei OLT
+- SSH for MikroTik, Huawei VRP and Huawei OLT, in addition to Cisco
+- Telnet for old Cisco and Huawei devices, after two approvals of an administrator
+- Checks for ping, TCP, HTTP, HTTPS, TLS, DNS and NTP
+- Certificates: discovery, chain, host name, protocols, weak ciphers, expiry alerts and renewal reminders
+- Optional syslog receiver (`--syslog-port`)
+
+**Monitoring**
+- One central schedule with its own interval, timeout and retries for each device; no target is read twice at the same time
+- Stored traffic, errors, discards, load, temperature and response times, with charts
+
+**Changed**
+- The application is English only. The language choice and the Urdu font are gone, the assistant always answers in English, and speech always becomes English text
+- `WHISPER_DEFAULT_LANGUAGE` is no longer used
+
 ## 1.1.0 (2026-12-27)
 
 One central server for many clients. Upgrading from 1.0.0 keeps all data; existing groups become your own team's networks.

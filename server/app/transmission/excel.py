@@ -29,7 +29,7 @@ DEVICE_COLUMNS = {"Group": "group", "Location": "location", "Device name": "devi
                   "Management address": "address", "Notes": "notes"}
 REQUIRED = {"transmissions": ["Group", "Client name"], "devices": ["Group", "Device name"]}
 VENDORS = {"mikrotik": "mikrotik", "routeros": "mikrotik", "cisco": "cisco_ios", "ciscoios": "cisco_ios", "ciscoxe": "cisco_xe", "ciscoiosxe": "cisco_xe",
-           "cisconxos": "cisco_nxos", "nexus": "cisco_nxos", "": "other", "other": "other", "huawei": "other", "vsol": "other"}
+           "cisconxos": "cisco_nxos", "nexus": "cisco_nxos", "": "other", "other": "other", "huawei": "huawei_vrp", "huaweiolt": "huawei_olt", "vsol": "vsol_olt", "vsololt": "vsol_olt"}
 ALIASES = {"client": ["client", "customer", "customer name"], "client_code": ["client id", "customer id", "circuit id"], "location": ["city", "site", "pop"],
            "device": ["device", "hostname", "name"], "address": ["ip", "ip address", "management ip", "mgmt ip"], "type": ["device type", "role"],
            "primary_vlan": ["vlan", "main vlan"], "backup_vlan": ["secondary vlan"], "primary_router": ["router", "main router"],

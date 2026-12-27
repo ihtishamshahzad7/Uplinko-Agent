@@ -23,6 +23,7 @@ from ..models import (
     Note,
     Organization,
     Secret,
+    ServiceCheck,
     Tenant,
     Transmission,
     User,
@@ -31,6 +32,7 @@ from ..models import (
     WireguardSite,
     now,
 )
+from ..monitoring import scheduler
 from ..monitoring.worker import apply_device_state
 from ..schemas.api import ClientIn, CredentialIn, DeviceIn, GroupIn, LanIn, LocationIn, OrganizationIn, PeerIn, SiteIn
 from ..services.audit import audit, diff, row_dict
@@ -58,6 +60,8 @@ def groups(db: DB, user: Viewer) -> list[dict]:
 def _client_edit(g: Group, body: GroupIn, user: User) -> dict:
     """A client may name its networks, but what the server contacts is only requested."""
     data = body.model_dump()
+    if data["telnet_networks"] is None or user.tenant_id is not None:
+        data.pop("telnet_networks")
     if user.tenant_id is not None:
         wanted = data.pop("authorized_networks")
         data["requested_networks"] = [n for n in wanted if n not in (g.authorized_networks or [])]
@@ -93,9 +97,9 @@ def update_group(gid: int, body: GroupIn, db: DB, user: GroupManager) -> dict:
 @router.delete("/groups/{gid}", status_code=204, tags=["groups"])
 def delete_group(gid: int, db: DB, user: GroupManager) -> None:
     g = check_group(db, user, gid)
-    for m in (Client, NetworkDevice, WireguardSite, Document, Incident, Secret, Note):
+    for m in (Client, NetworkDevice, WireguardSite, ServiceCheck, Document, Incident, Secret, Note):
         if db.scalar(select(func.count()).select_from(m).where(m.group_id == gid)):
-            raise HTTPException(409, "Remove its customers, devices, sites, notes, documents, incidents and secrets first")
+            raise HTTPException(409, "Remove its customers, devices, sites, service checks, notes, documents, incidents and secrets first")
     audit(db, user, "delete", g, group_id=gid, before=row_dict(g))
     db.delete(g)
     db.commit()
@@ -193,6 +197,8 @@ def update_device(did: int, body: DeviceIn, db: DB, user: Engineer) -> dict:
     moved = (data["mgmt_address"], data["access_method"], data["port"]) != (d.mgmt_address, d.access_method, d.port)
     for k, v in data.items():
         setattr(d, k, v)
+    if d.telnet_approved_for and d.telnet_approved_for != d.mgmt_address:
+        d.telnet_approved_for = d.telnet_approved_by = ""  # the approval was for the old address
     if moved:  # a different endpoint has a different key; never send the old credential to it
         d.host_fingerprint = ""
         if data["mgmt_address"] != before["mgmt_address"]:
@@ -208,6 +214,7 @@ def update_device(did: int, body: DeviceIn, db: DB, user: Engineer) -> dict:
 def delete_device(did: int, db: DB, user: Engineer) -> None:
     d = owned(db, user, NetworkDevice, did)
     audit(db, user, "delete", d, before=row_dict(d))
+    scheduler.forget(db, "device", did)
     db.delete(d)
     flush(db, "device")
     db.commit()
@@ -241,13 +248,22 @@ def collect(did: int, db: DB, user: Engineer) -> dict:
     """Read the device now (read-only) and store what it reports."""
     limiter.hit(f"collect:{did}", 6, 60)
     d = owned(db, user, NetworkDevice, did)
+    who, group = scheduler.owner("web"), d.group_id
+    job = scheduler.claim(db, "device", did, group, who)
+    if not job:
+        raise HTTPException(409, "This device is being read at this moment. Try again in a minute")
+    ok, problem = False, "Interrupted"
     try:
         f = collect_now(db, d)
+        ok, problem = True, ""
     except (ConnectorError, RuntimeError) as e:
+        problem = str(e)
         d.status_evidence, d.status_checked_at = str(e), now()
         audit(db, user, "collect_failed", d, error=str(e))
         db.commit()
         raise HTTPException(502, str(e)) from None
+    finally:
+        scheduler.finish(db, job, who, ok, problem)
     ev = "Management access answered"
     apply_device_state(db, d, "HEALTHY", ev, True, False, None)
     verify_group(db, d.group_id)

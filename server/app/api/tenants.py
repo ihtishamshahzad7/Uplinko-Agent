@@ -178,7 +178,7 @@ def approve_networks(tid: int, gid: int, body: NetworksIn, db: DB, user: Admin, 
         raise HTTPException(404, "Network not found")
     from ..schemas.api import GroupIn
     try:
-        GroupIn(name=g.name, authorized_networks=body.networks)
+        GroupIn(name=g.name, authorized_networks=body.networks, telnet_networks=body.telnet_networks)
     except ValueError as e:
         raise HTTPException(422, str(e.errors()[0]["msg"]).replace("Value error, ", "")) from None
     clashes = [f"{a} overlaps {b} of {o.name}" for o in db.scalars(select(Group).where(Group.id != gid, Group.tenant_id.is_distinct_from(tid)))
@@ -186,7 +186,9 @@ def approve_networks(tid: int, gid: int, body: NetworksIn, db: DB, user: Admin, 
     if clashes and not allow_overlap:
         raise HTTPException(409, "Another account already uses this range: " + "; ".join(clashes[:5]) + ". The server cannot tell their devices apart.")
     before, g.authorized_networks, g.requested_networks = g.authorized_networks, body.networks, []
-    audit(db, user, "networks_approved", g, group_id=g.id, old=before, new=body.networks, overlap_accepted=clashes)
+    if body.telnet_networks is not None:
+        g.telnet_networks = body.telnet_networks
+    audit(db, user, "networks_approved", g, group_id=g.id, old=before, new=body.networks, telnet=g.telnet_networks, overlap_accepted=clashes)
     db.commit()
     return row_dict(g)
 

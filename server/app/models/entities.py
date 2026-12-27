@@ -128,6 +128,8 @@ class Group(Stamped, Base):
     description: Mapped[str] = mapped_column(Text, default="")
     # Networks an admin allows the server to contact for this group. Empty = contact nothing.
     authorized_networks: Mapped[list[Any]] = mapped_column(default=list)
+    # Isolated management networks in which an administrator tolerates Telnet. Each device also needs its own approval.
+    telnet_networks: Mapped[list[Any]] = mapped_column(default=list)
 
 
 class GroupMembership(Stamped, Base):
@@ -199,12 +201,19 @@ class NetworkDevice(Owned, Base):
     location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id", ondelete="SET NULL"))
     site_id: Mapped[int | None] = mapped_column(ForeignKey("wireguard_sites.id", ondelete="SET NULL"))
     name: Mapped[str] = mapped_column(String(120))
-    vendor: Mapped[str] = mapped_column(String(20), default="other")  # mikrotik, cisco_ios, cisco_xe, cisco_nxos, other
+    vendor: Mapped[str] = mapped_column(String(20), default="other")  # mikrotik, cisco_ios, cisco_xe, cisco_nxos, huawei_vrp, huawei_olt, vsol_olt, other
     device_type: Mapped[str] = mapped_column(String(20), default="other")  # router, switch, olt, other
     mgmt_address: Mapped[str | None] = mapped_column(String(64))
-    access_method: Mapped[str] = mapped_column(String(12), default="none")  # none, ping, api, api-ssl, ssh, snmp
+    access_method: Mapped[str] = mapped_column(String(12), default="none")  # none, ping, api, api-ssl, ssh, telnet, snmpv1, snmp (v2c), snmpv3
     port: Mapped[int | None]
     polling_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Empty = the group's monitoring settings apply
+    poll_interval_seconds: Mapped[int | None]
+    timeout_seconds: Mapped[int | None]
+    retries: Mapped[int | None]
+    snmp_options: Mapped[dict[str, Any]] = mapped_column(default=dict)       # auth, priv, context, profile
+    telnet_approved_for: Mapped[str] = mapped_column(String(64), default="")  # the address an administrator approved
+    telnet_approved_by: Mapped[str] = mapped_column(String(64), default="")
     host_fingerprint: Mapped[str] = mapped_column(String(128), default="")
     identity: Mapped[str] = mapped_column(String(160), default="")
     model: Mapped[str] = mapped_column(String(160), default="")
@@ -212,6 +221,8 @@ class NetworkDevice(Owned, Base):
     uptime: Mapped[str] = mapped_column(String(80), default="")
     cpu_load: Mapped[float | None] = mapped_column(Float)
     memory_used_pct: Mapped[float | None] = mapped_column(Float)
+    health: Mapped[dict[str, Any]] = mapped_column(default=dict)  # temperature, serial, profile, onts_online, ...
+    measured_at: Mapped[datetime | None]
     neighbors: Mapped[list[Any]] = mapped_column(default=list)
     collect_warnings: Mapped[list[Any]] = mapped_column(default=list)
     bridges: Mapped[list[Any]] = mapped_column(default=list)
@@ -244,6 +255,13 @@ class DeviceInterface(Owned, Base):
     oper_up: Mapped[bool | None]
     vlans: Mapped[list[Any]] = mapped_column(default=list)
     counters: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    counter_bits: Mapped[int] = mapped_column(Integer, default=64)
+    speed_bps: Mapped[int | None] = mapped_column(BigInteger)
+    rx_bps: Mapped[int | None] = mapped_column(BigInteger)  # average between the last two readings
+    tx_bps: Mapped[int | None] = mapped_column(BigInteger)
+    discards_added: Mapped[int] = mapped_column(BigInteger, default=0)
+    sample_counters: Mapped[dict[str, Any]] = mapped_column(default=dict)  # counters at the last stored sample
+    sampled_at: Mapped[datetime | None]
     errors_added: Mapped[int] = mapped_column(BigInteger, default=0)  # since the previous reading
     seen_at: Mapped[datetime | None]
 
@@ -438,10 +456,130 @@ class MonitoringConfig(Owned, Base):
     down_after_failures: Mapped[int] = mapped_column(default=3)
     lan_test_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     wg_handshake_max_age: Mapped[int] = mapped_column(default=180)
+    history_interval_seconds: Mapped[int] = mapped_column(default=300)  # distance between stored measurements
+    renew_reminder_days: Mapped[int] = mapped_column(default=30)
 
     @property
     def stale_after(self) -> int:
         return max(self.poll_interval_seconds * 5, 300)
+
+
+# ---------------------------------------------------------------- service checks, certificates, measurements
+class ServiceCheck(Owned, Base):
+    """A test of one address from this server: ICMP, TCP, HTTP, HTTPS, TLS, DNS or NTP."""
+    __tablename__ = "service_checks"
+    __table_args__ = (UniqueConstraint("group_id", "name"),)
+    name: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(8))
+    host: Mapped[str] = mapped_column(String(255))
+    port: Mapped[int | None]
+    options: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="SET NULL"), index=True)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    interval_seconds: Mapped[int] = mapped_column(default=300)
+    timeout_seconds: Mapped[int] = mapped_column(default=10)
+    down_after_failures: Mapped[int] = mapped_column(default=3)
+    state: Mapped[str] = mapped_column(String(10), default="UNKNOWN")
+    evidence: Mapped[str] = mapped_column(Text, default="Never checked")
+    response_ms: Mapped[float | None] = mapped_column(Float)
+    details: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    last_checked_at: Mapped[datetime | None]
+    last_success_at: Mapped[datetime | None]
+
+
+class Certificate(Owned, Base):
+    """One row for each certificate ever seen on an address, so that renewals stay visible."""
+    __tablename__ = "certificates"
+    __table_args__ = (UniqueConstraint("group_id", "host", "port", "fingerprint"),)
+    check_id: Mapped[int | None] = mapped_column(ForeignKey("service_checks.id", ondelete="SET NULL"), index=True)
+    host: Mapped[str] = mapped_column(String(255))
+    port: Mapped[int]
+    fingerprint: Mapped[str] = mapped_column(String(64))  # SHA-256
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    issuer: Mapped[str] = mapped_column(String(500), default="")
+    serial: Mapped[str] = mapped_column(String(80), default="")
+    sans: Mapped[list[Any]] = mapped_column(default=list)
+    not_before: Mapped[datetime]
+    not_after: Mapped[datetime]
+    key: Mapped[str] = mapped_column(String(40), default="")  # RSA 2048, EC secp256r1
+    signature: Mapped[str] = mapped_column(String(40), default="")
+    self_signed: Mapped[bool] = mapped_column(Boolean, default=False)
+    chain: Mapped[list[Any]] = mapped_column(default=list)
+    chain_ok: Mapped[bool | None]
+    chain_error: Mapped[str] = mapped_column(String(300), default="")
+    hostname_ok: Mapped[bool | None]
+    protocols: Mapped[dict[str, Any]] = mapped_column(default=dict)  # TLS 1.0..1.3 -> accepted
+    weak_ciphers: Mapped[list[Any]] = mapped_column(default=list)
+    grade: Mapped[str] = mapped_column(String(12), default="")  # good, acceptable, weak
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    first_seen_at: Mapped[datetime] = mapped_column(default=now)
+    last_seen_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Sample:
+    """Compact base for time series: no editing history, only what a chart needs."""
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    at: Mapped[datetime] = mapped_column(default=now)
+
+
+class InterfaceSample(Sample, Base):
+    """Keyed by device and interface name, so that history survives an interface that disappears for a while."""
+    __tablename__ = "interface_samples"
+    __table_args__ = (Index("ix_interface_samples_series", "device_id", "interface_name", "at"), Index("ix_interface_samples_at", "at"))
+    device_id: Mapped[int] = mapped_column(ForeignKey("network_devices.id", ondelete="CASCADE"))
+    interface_name: Mapped[str] = mapped_column(String(120))
+    seconds: Mapped[int]
+    oper_up: Mapped[bool | None]
+    rx_bps: Mapped[int | None] = mapped_column(BigInteger)
+    tx_bps: Mapped[int | None] = mapped_column(BigInteger)
+    errors: Mapped[int | None] = mapped_column(BigInteger)    # added within the period, both directions
+    discards: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class Measurement(Sample, Base):
+    __tablename__ = "measurements"
+    __table_args__ = (Index("ix_measurements_series", "target_type", "target_id", "metric", "at"), Index("ix_measurements_at", "at"))
+    target_type: Mapped[str] = mapped_column(String(10))  # device, check
+    target_id: Mapped[int]
+    metric: Mapped[str] = mapped_column(String(30))
+    value: Mapped[float] = mapped_column(Float)
+
+
+class CollectionJob(Base):
+    """The schedule. A target has one row, and a lease on that row, so it is never collected twice at the same time."""
+    __tablename__ = "collection_jobs"
+    __table_args__ = (UniqueConstraint("target_type", "target_id"), Index("ix_collection_jobs_next", "next_run_at"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    target_type: Mapped[str] = mapped_column(String(10))  # device, check
+    target_id: Mapped[int]
+    interval_seconds: Mapped[int] = mapped_column(default=60)
+    next_run_at: Mapped[datetime | None]                   # empty = only on request
+    lease_owner: Mapped[str] = mapped_column(String(80), default="")
+    lease_until: Mapped[datetime | None]
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    last_success_at: Mapped[datetime | None]
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    duration_ms: Mapped[int | None]
+    runs: Mapped[int] = mapped_column(default=0)
+    consecutive_failures: Mapped[int] = mapped_column(default=0)
+
+
+class SyslogMessage(Sample, Base):
+    __tablename__ = "syslog_messages"
+    __table_args__ = (Index("ix_syslog_messages_group_id_id", "group_id", "id"), Index("ix_syslog_messages_device", "device_id", "id"), Index("ix_syslog_messages_at", "at"))
+    device_id: Mapped[int] = mapped_column(ForeignKey("network_devices.id", ondelete="CASCADE"))
+    source_ip: Mapped[str] = mapped_column(String(64))
+    reported_at: Mapped[str] = mapped_column(String(40), default="")  # the device's own clock, as sent
+    facility: Mapped[str] = mapped_column(String(12), default="")
+    severity: Mapped[int] = mapped_column(Integer, default=6)          # 0 emergency .. 7 debug
+    program: Mapped[str] = mapped_column(String(80), default="")
+    message: Mapped[str] = mapped_column(Text)
 
 
 # ---------------------------------------------------------------- client information

@@ -3,7 +3,7 @@ import { when, type Row } from "../api";
 import { useGroupQuery } from "../ctx";
 import { Empty, ErrorNote, Loading, Page, Scroll, State } from "../ui";
 
-const CHECK: Record<string, string> = { management: "Management access", interface: "Interface", wireguard_handshake: "WireGuard handshake", primary_path: "Primary path", backup_path: "Backup path", lan_reachability: "End-to-end test", librenms: "LibreNMS" };
+const CHECK: Record<string, string> = { management: "Management access", interface: "Interface", wireguard_handshake: "WireGuard handshake", primary_path: "Primary path", backup_path: "Backup path", lan_reachability: "End-to-end test", librenms: "LibreNMS", icmp: "Ping", tcp: "TCP port", http: "HTTP", https: "HTTPS", tls: "TLS certificate", dns: "DNS", ntp: "NTP", certificate: "Certificate" };
 
 function Checks() {
   const q = useGroupQuery("/monitoring/checks", { refetch: 20_000 }), [state, setState] = useState(""), [s, setS] = useState("");

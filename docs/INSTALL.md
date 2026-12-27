@@ -12,8 +12,8 @@ Replace `YOUR-ACCOUNT` with your GitHub name in the commands below. It is the on
 cd "PATH\TO\Uplinko agent"
 git init -b main
 git add .
-git commit -m "Uplinko Agent 1.1.0"
-git tag v1.1.0
+git commit -m "Uplinko Agent 1.2.0"
+git tag v1.2.0
 git remote add origin https://github.com/YOUR-ACCOUNT/uplinko-agent.git
 git push -u origin main --tags
 ```
@@ -26,7 +26,7 @@ Optional automatic tests: if `.github/workflows/ci.yml` is in the folder, GitHub
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone --branch v1.1.0 https://github.com/YOUR-ACCOUNT/uplinko-agent.git
+git clone --branch v1.2.0 https://github.com/YOUR-ACCOUNT/uplinko-agent.git
 cd uplinko-agent
 sudo bash install.sh
 ```
@@ -49,6 +49,8 @@ The server needs outgoing HTTPS to: Ubuntu mirrors, docker.io, pypi.org, registr
 **Trusted certificate:** run the installer with `--domain NAME --email ADDRESS`. The name must point to this server and port 80 must be reachable from the internet; it is opened for this and redirects everything else. Renewal is automatic.
 
 **Your own certificate:** replace `server.crt` and `server.key` in the certs folder, run `sudo touch /etc/uplinko-agent/certs/.custom`, then `sudo uplinko-agent restart`.
+
+**Device logs:** add `--syslog-port 514` to receive syslog from known devices. Forward this port from the internet never; see [PROTOCOLS.md](PROTOCOLS.md).
 
 **Access from the internet**, if clients connect from outside:
 
@@ -85,7 +87,7 @@ On a new server, install first, then add `--key-file /path/to/the/old/backup.key
 Edit `/etc/uplinko-agent/uplinko.env`, then run `sudo uplinko-agent start`. After changing a model name, run `sudo uplinko-agent models`.
 
 - AI too slow: `OLLAMA_MODEL=qwen3:4b`, or raise `AI_CPUS`.
-- Urdu speech not accurate enough: `WHISPER_MODEL=medium` or `large-v3-turbo`. Compare with `sudo uplinko-agent test-voice recording.m4a ur`, which also prints the time taken.
+- Speech not accurate enough: `WHISPER_MODEL=medium` or `large-v3`. Compare with `sudo uplinko-agent test-voice recording.m4a`, which also prints the time taken. Do not use a `turbo` model: the text is always English, and turbo cannot translate other languages.
 - Monitoring intervals and limits are set in the web page under Settings, for each network.
 - `sudo uplinko-agent benchmark` measures the AI model on this server.
 - LibreNMS: set `LIBRENMS_URL` and a read-only `LIBRENMS_TOKEN`. Its device status is then shown as extra evidence.

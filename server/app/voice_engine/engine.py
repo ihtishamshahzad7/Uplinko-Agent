@@ -23,15 +23,15 @@ def _model():
         raise VoiceError("The speech model is not installed. Run: sudo uplinko-agent models") from e
 
 
-def transcribe(audio: bytes, language: str = "", vocabulary: list[str] | None = None) -> dict:
-    lang = language or get_settings().whisper_default_language or None
+def transcribe(audio: bytes, vocabulary: list[str] | None = None) -> dict:
+    # The result is always English text: English speech is written down, any other speech is translated by the model.
     # Known names bias the decoder towards the right spelling.
     prompt = ("Network terms: MikroTik, Cisco, VLAN, primary, backup, transmission, switch, router. "
               + ", ".join((vocabulary or [])[:60]))[:800]
     with _lock:
         model = _model()
         try:
-            segments, info = model.transcribe(io.BytesIO(audio), language=lang, beam_size=5, vad_filter=True, initial_prompt=prompt)
+            segments, info = model.transcribe(io.BytesIO(audio), task="translate", beam_size=5, vad_filter=True, initial_prompt=prompt)
             text = " ".join(seg.text.strip() for seg in segments).strip()
         except Exception as e:
             raise VoiceError("The audio could not be read. Use WAV, MP3, M4A, OGG or WebM.") from e

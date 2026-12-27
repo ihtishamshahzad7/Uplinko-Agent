@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from ..connectors import SSH_VENDORS, TELNET_VENDORS
 from ..core.net import norm_interface, norm_ip, norm_network
 from ..core.redact import has_private_key
 from ..wireguard.status import valid_key
@@ -86,6 +87,7 @@ class GroupIn(In):
     name: Name
     description: str = Field("", max_length=2000)
     authorized_networks: list[Cidr] = Field(default=[], max_length=100)
+    telnet_networks: list[Cidr] | None = Field(default=None, max_length=20)  # administrators only; None = unchanged
 
     @model_validator(mode="after")
     def _not_everything(self):
@@ -93,6 +95,9 @@ class GroupIn(In):
         for n in map(ipaddress.ip_network, self.authorized_networks):
             if n.prefixlen < (8 if n.version == 4 else 32):
                 raise ValueError(f"{n} is too large; authorize only the management networks of this group")
+        for n in map(ipaddress.ip_network, self.telnet_networks or []):
+            if not n.is_private or n.prefixlen < (20 if n.version == 4 else 64):
+                raise ValueError(f"{n}: Telnet is limited to private networks of at most /20")
         return self
 
 
@@ -147,24 +152,128 @@ class PeerIn(In):
     persistent_keepalive: int | None = Field(None, ge=0, le=65535)
 
 
+def _snmp(v: dict[str, str]) -> dict[str, str]:
+    from ..connectors.snmp.connector import AUTH, PRIV
+    from ..connectors.snmp.profiles import profiles
+    allowed = {"auth": AUTH, "priv": PRIV, "profile": profiles()}
+    for k, x in v.items():
+        if k == "context":
+            if len(x) > 32:
+                raise ValueError("the SNMP context is too long")
+        elif k not in allowed or (x and x not in allowed[k]):
+            raise ValueError(f"unknown SNMP option {k}={x}")
+    return v
+
+
+SnmpOptions = Annotated[dict[str, str], AfterValidator(_snmp)]
+
+
+class TelnetIn(In):
+    approved: bool
+    reason: str = Field("", max_length=300)
+
+
+def _host(v: str) -> str:
+    v = v.strip().lower()
+    try:
+        return norm_ip(v)
+    except ValueError:
+        if len(v) > 253 or not re.fullmatch(r"(?!-)[a-z0-9_-]{1,63}(?<!-)(\.(?!-)[a-z0-9_-]{1,63}(?<!-))*\.?", v) or re.fullmatch(r"[\d.]+", v):
+            raise ValueError("enter a host name or an IP address, without https:// or a path") from None
+        return v
+
+
+Host = Annotated[str, AfterValidator(_host)]
+
+
+class CheckOptions(In):
+    """Only the options that belong to the kind of check are kept."""
+    path: str = Field("", max_length=1000, pattern=r"^(/[\x21-\x7e]*)?$")
+    method: Literal["GET", "HEAD"] = "GET"
+    expect_status: str = Field("", max_length=60, pattern=r"^(\s*[1-5]\d\d(-[1-5]\d\d)?\s*(,|$))*$")
+    contains: str = Field("", max_length=300)
+    server_name: str = Field("", max_length=253, pattern=r"^[A-Za-z0-9._-]*$")
+    ca: str = Field("", max_length=20000)
+    query: str = Field("", max_length=253, pattern=r"^[A-Za-z0-9._-]*$")
+    record: Literal["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "PTR"] = "A"
+    expect: str = Field("", max_length=300)
+    count: int = Field(5, ge=1, le=20)
+    warn_loss_pct: int = Field(20, ge=0, le=100)
+    max_offset_ms: int = Field(1000, ge=1, le=86_400_000)
+    warn_ms: int | None = Field(None, ge=1, le=120_000)
+
+    @model_validator(mode="after")
+    def _ca(self):
+        if self.ca:
+            if "PRIVATE KEY" in self.ca:
+                raise ValueError("this is a private key. Only the certificate of the authority belongs here")
+            import ssl
+            try:
+                ssl.create_default_context(cadata=self.ca)
+            except (ssl.SSLError, ValueError):
+                raise ValueError("the authority certificate is not valid PEM text") from None
+        return self
+
+
+TLS_OPTIONS = {"server_name", "ca", "warn_ms"}
+HTTP_OPTIONS = {"path", "method", "expect_status", "contains", "warn_ms"}
+OPTIONS = {"icmp": {"count", "warn_loss_pct", "warn_ms"}, "tcp": {"warn_ms"}, "http": HTTP_OPTIONS, "https": HTTP_OPTIONS | TLS_OPTIONS, "tls": TLS_OPTIONS,
+           "dns": {"query", "record", "expect", "warn_ms"}, "ntp": {"max_offset_ms", "warn_ms"}}
+
+
+class CheckIn(In):
+    name: Name
+    kind: Literal["icmp", "tcp", "http", "https", "tls", "dns", "ntp"]
+    host: Host
+    port: Port | None = None
+    options: CheckOptions = CheckOptions()
+    device_id: int | None = None
+    client_id: int | None = None
+    enabled: bool = True
+    interval_seconds: int = Field(300, ge=30, le=86400)
+    timeout_seconds: int = Field(10, ge=1, le=60)
+    down_after_failures: int = Field(3, ge=1, le=20)
+    custom: Custom = {}
+
+    @model_validator(mode="after")
+    def _combo(self):
+        if self.kind == "tcp" and not self.port:
+            raise ValueError("A TCP check needs a port")
+        if self.kind == "dns" and not self.options.query:
+            raise ValueError("Enter the name that the DNS server should resolve")
+        return self
+
+    def model_dump(self, **kw):
+        d = super().model_dump(**kw)
+        d["options"] = {k: v for k, v in d["options"].items() if k in OPTIONS[self.kind] and v not in ("", None)}
+        return d
+
+
 class DeviceIn(In):
     custom: Custom = {}
     name: Name
-    vendor: Literal["mikrotik", "cisco_ios", "cisco_xe", "cisco_nxos", "other"] = "other"
+    vendor: Literal["mikrotik", "cisco_ios", "cisco_xe", "cisco_nxos", "huawei_vrp", "huawei_olt", "vsol_olt", "other"] = "other"
     device_type: Literal["router", "switch", "olt", "other"] = "other"
     location_id: int | None = None
     site_id: int | None = None
     mgmt_address: Ip | None = None
-    access_method: Literal["none", "ping", "api", "api-ssl", "ssh", "snmp", "snmpv3"] = "none"
+    access_method: Literal["none", "ping", "api", "api-ssl", "ssh", "telnet", "snmpv1", "snmp", "snmpv3"] = "none"
     port: Port | None = None
     polling_enabled: bool = False
+    poll_interval_seconds: int | None = Field(None, ge=15, le=86400)  # None = as set for the group
+    timeout_seconds: int | None = Field(None, ge=2, le=120)
+    retries: int | None = Field(None, ge=0, le=5)
+    snmp_options: SnmpOptions = {}
 
     @model_validator(mode="after")
     def _combo(self):
         if self.access_method in ("api", "api-ssl") and self.vendor != "mikrotik":
             raise ValueError("The RouterOS API is only for MikroTik devices")
-        if self.access_method == "ssh" and not self.vendor.startswith("cisco"):
-            raise ValueError("SSH collection is only for Cisco devices")
+        if self.access_method == "ssh" and self.vendor not in SSH_VENDORS:
+            raise ValueError("SSH collection is available for MikroTik, Cisco and Huawei. Use SNMP for this device")
+        if self.access_method == "telnet" and self.vendor not in TELNET_VENDORS:
+            raise ValueError("Telnet is available for old Cisco and Huawei devices only")
+        self.snmp_options = {k: v for k, v in self.snmp_options.items() if v} if self.access_method.startswith("snmp") else {}
         if self.access_method != "none" and not self.mgmt_address:
             raise ValueError("A management address is needed for this access method")
         return self
@@ -185,13 +294,16 @@ class MonitoringIn(In):
     down_after_failures: int = Field(3, ge=1, le=20)
     lan_test_enabled: bool = True
     wg_handshake_max_age: int = Field(180, ge=130, le=86400)
+    history_interval_seconds: int = Field(300, ge=60, le=3600)
+    renew_reminder_days: int = Field(30, ge=1, le=180)
 
 
 class SystemIn(In):
     session_hours: int = Field(12, ge=1, le=168)
     event_retention_days: int = Field(180, ge=7, le=3650)
     audio_retention_days: int = Field(0, ge=0, le=365)
-    voice_language: Literal["", "ur", "hi", "en"] = "ur"
+    measurement_retention_days: int = Field(90, ge=1, le=1825)
+    syslog_retention_days: int = Field(14, ge=1, le=365)
     conversation_retention_days: int = Field(90, ge=0, le=3650)  # 0 = never save
 
 
@@ -268,6 +380,7 @@ class ConfirmIn(In):
 
 class NetworksIn(In):
     networks: list[Cidr] = Field(max_length=100)
+    telnet_networks: list[Cidr] | None = Field(default=None, max_length=20)
 
 
 class ServiceIn(In):

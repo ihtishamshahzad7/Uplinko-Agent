@@ -1,6 +1,6 @@
 # Uplinko Agent
 
-A self-hosted network intelligence agent for ISP and enterprise networks. It learns how each client is connected (primary and backup transmission), draws the path, checks it against the real devices, and answers questions in English, Urdu and Roman Urdu. One central server serves many clients: each client signs in with a browser at the same address and works in its own separate workspace. Designed by DadaDevourer.
+A self-hosted network intelligence agent for ISP and enterprise networks. It learns how each client is connected (primary and backup transmission), draws the path, checks it against the real devices, and watches services, certificates and device logs, and answers questions about all of it. One central server serves many clients: each client signs in with a browser at the same address and works in its own separate workspace. Designed by DadaDevourer.
 
 It only reads. There is no code path that changes a router or switch, or moves traffic to a backup link.
 
@@ -54,6 +54,7 @@ sudo uplinko-agent help
 
 ## Documentation
 
+- [Protocols, service checks, certificates and logs](docs/PROTOCOLS.md)
 - [Client accounts and what a client can do](docs/CLIENT_ACCOUNTS.md)
 - [Upload to GitHub, install, upgrade, restore](docs/INSTALL.md)
 - [MikroTik, Cisco, SNMP and WireGuard setup](docs/DEVICE_SETUP.md)

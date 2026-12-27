@@ -1,26 +1,22 @@
-"""Read-only Cisco collection over SSH (Netmiko + NTC templates).
+"""Read-only Cisco collection over SSH or Telnet (Netmiko + NTC templates).
 
 Only the fixed 'show' commands below are ever sent. A command that a model does not support is
 recorded as a warning and the rest of the collection continues.
 """
-import base64
-import hashlib
 import ipaddress
 import re
-import socket
 from typing import Any
 
 from ..base import (
-    AuthError,
     ConnectorError,
     Facts,
-    FingerprintMismatch,
     Interface,
     Neighbor,
     Route,
     Target,
     parse_vlan_list,
 )
+from ..cli import host_key_fingerprint, shell
 
 BASE = {"version": "show version", "interfaces": "show interfaces"}
 FULL = {
@@ -37,26 +33,6 @@ def commands(vendor: str, full: bool) -> dict[str, str]:
         cmds.update({k: v for k, v in NXOS.items() if k in cmds})
     assert all(c.startswith("show ") for c in cmds.values())
     return cmds
-
-
-def host_key_fingerprint(target: Target) -> str:
-    """Read the SSH host key before any password is sent."""
-    import paramiko
-    t = None
-    try:
-        sock = socket.create_connection((target.address, target.port or 22), timeout=target.timeout)
-        t = paramiko.Transport(sock)
-        t.start_client(timeout=target.timeout)
-        key = t.get_remote_server_key()
-        return "ssh-sha256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
-    except paramiko.ssh_exception.IncompatiblePeer as e:
-        raise ConnectorError("The device only offers outdated SSH algorithms (SHA-1), which are refused. Update its software, "
-                             "or read it with SNMPv3 instead") from e
-    except (OSError, EOFError, paramiko.SSHException) as e:
-        raise ConnectorError(f"SSH not reachable on {target.address}:{target.port or 22} ({e})") from e
-    finally:
-        if t:
-            t.close()
 
 
 def _first(row: dict[str, Any], *keys: str) -> str:
@@ -94,6 +70,8 @@ def build_facts(parsed: dict[str, Any], warnings: list[str], full: bool) -> Fact
                            ("tx_bytes", "output_bytes"), ("crc_errors", "crc")):
             if _first(r, field).isdigit():
                 i.counters[key] = int(_first(r, field))
+        if m := re.match(r"(\d+)\s*[Kk]bit", _first(r, "bandwidth")):
+            i.speed_bps = int(m[1]) * 1000
         by[name] = i
         for a, p in zip(_as_list(r.get("ip_address")), _as_list(r.get("prefix_length")), strict=False):
             if a and p:
@@ -113,10 +91,10 @@ def build_facts(parsed: dict[str, Any], warnings: list[str], full: bool) -> Fact
         elif _first(r, "access_vlan").isdigit():
             i.vlans = [int(_first(r, "access_vlan"))]
     seen = set()
-    for r in parsed.get("lldp", []) + parsed.get("cdp", []):
+    for proto, r in [("lldp", x) for x in parsed.get("lldp", [])] + [("cdp", x) for x in parsed.get("cdp", [])]:
         n = Neighbor(expand(_first(r, "local_interface", "local_port")), _first(r, "neighbor_name", "neighbor", "chassis_id"),
                      _first(r, "neighbor_interface", "neighbor_port_id", "remote_port"), _first(r, "mgmt_address", "mgmt_ip"),
-                     _first(r, "platform", "neighbor_description"))
+                     _first(r, "platform", "neighbor_description"), proto)
         if n.name and (n.local_interface, n.name) not in seen:
             seen.add((n.local_interface, n.name))
             f.neighbors.append(n)
@@ -156,38 +134,27 @@ def parse_route(text: str, prefix: str) -> str | None:
     return m[1] if m else "present"
 
 
-def collect(target: Target, full: bool = True) -> Facts:
-    from netmiko import ConnectHandler
-    from netmiko.exceptions import NetmikoAuthenticationException, NetmikoBaseException
+def collect(target: Target, full: bool = True, telnet: bool = False) -> Facts:
     from ntc_templates.parse import ParsingException, parse_output
 
-    fp = host_key_fingerprint(target)
-    if target.fingerprint and target.fingerprint != fp:
-        raise FingerprintMismatch("SSH host key changed since first contact. Login was not sent.")
     platform = PLATFORMS.get(target.vendor, "cisco_ios")
     parsed: dict[str, Any] = {}
     warnings: list[str] = []
     checks: dict[str, str | None] = {}
-    try:
-        with ConnectHandler(device_type=platform, host=target.address, port=target.port or 22, username=target.username,
-                            password=target.secret, conn_timeout=target.timeout, fast_cli=False) as c:
-            for key, cmd in commands(target.vendor, full).items():
-                out = c.send_command(cmd, read_timeout=max(30, target.timeout * 3))
-                if "% Invalid" in out or "Invalid command" in out or "% Incomplete" in out:
-                    warnings.append(f"'{cmd}' is not supported on this device")
-                    continue
-                try:
-                    parsed[key] = parse_output(platform=platform, command=cmd, data=out)
-                except (ParsingException, Exception) as e:  # noqa: B014 - template library raises bare Exception
-                    if out.strip():
-                        warnings.append(f"'{cmd}' output could not be parsed ({type(e).__name__})")
-            for prefix in target.prefixes if full and platform == "cisco_ios" else []:
-                if cmd := route_command(prefix):
-                    checks[prefix] = parse_route(c.send_command(cmd, read_timeout=30), prefix)
-    except NetmikoAuthenticationException as e:
-        raise AuthError("Switch refused the SSH login") from e
-    except (NetmikoBaseException, OSError, EOFError, ValueError) as e:
-        raise ConnectorError(f"SSH session failed ({str(e).splitlines()[0] if str(e) else type(e).__name__})") from e
+    with shell(target, platform, telnet, lambda t: host_key_fingerprint(t)) as (c, fp):
+        for key, cmd in commands(target.vendor, full).items():
+            out = c.send_command(cmd, read_timeout=max(30, target.timeout * 3))
+            if "% Invalid" in out or "Invalid command" in out or "% Incomplete" in out:
+                warnings.append(f"'{cmd}' is not supported on this device")
+                continue
+            try:
+                parsed[key] = parse_output(platform=platform, command=cmd, data=out)
+            except (ParsingException, Exception) as e:  # noqa: B014 - template library raises bare Exception
+                if out.strip():
+                    warnings.append(f"'{cmd}' output could not be parsed ({type(e).__name__})")
+        for prefix in target.prefixes if full and platform == "cisco_ios" else []:
+            if cmd := route_command(prefix):
+                checks[prefix] = parse_route(c.send_command(cmd, read_timeout=30), prefix)
     f = build_facts(parsed, warnings, full)
     f.fingerprint, f.route_checks = fp, checks
     if not f.interfaces and not f.identity:

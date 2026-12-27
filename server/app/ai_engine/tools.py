@@ -14,6 +14,7 @@ from ..core.redact import clean
 from ..models import (
     Alert,
     AuditLog,
+    Certificate,
     Client,
     DeviceInterface,
     Document,
@@ -22,6 +23,7 @@ from ..models import (
     ImportJob,
     Incident,
     IncidentUpdate,
+    InterfaceSample,
     Lan,
     Location,
     MonitoringEvent,
@@ -30,6 +32,8 @@ from ..models import (
     Note,
     Organization,
     Reminder,
+    ServiceCheck,
+    SyslogMessage,
     Transmission,
     TransmissionPath,
     User,
@@ -40,6 +44,7 @@ from ..models import (
 )
 from ..monitoring.recorder import last_healthy
 from ..services.audit import audit
+from ..syslog.parse import SEVERITY
 from ..topology.engine import group_topology, path_summary
 from ..transmission import service
 from ..transmission.drafts import norm
@@ -83,6 +88,13 @@ class SearchArg(Args):
 class HistoryArg(Args):
     name: str = Field("", description="Client or device name; empty for everything", max_length=160)
     limit: int = Field(20, ge=1, le=50)
+
+
+class SyslogArg(Args):
+    device: str = Field("", description="Device name; empty for all", max_length=120)
+    text: str = Field("", description="Text that must occur", max_length=160)
+    max_severity: int = Field(7, description="0 emergency to 7 debug; 3 = errors and worse", ge=0, le=7)
+    hours: int = Field(24, ge=1, le=336)
 
 
 class TextArg(Args):
@@ -349,6 +361,47 @@ def prepare_excel_import(ctx: Ctx, a: NoArgs) -> dict:
             "waiting_for_confirmation": [{"file": j.filename, "rows": j.total_rows, "valid": j.valid_rows} for j in jobs]}
 
 
+def get_service_checks(ctx: Ctx, a: ListArg) -> dict:
+    q = ctx.rows(ServiceCheck, *([ServiceCheck.state == a.status.upper()] if a.status else [])).order_by(ServiceCheck.name).limit(60)
+    return {"checks": [{"name": c.name, "kind": c.kind, "host": c.host, "port": c.port, "state": c.state if c.enabled else "OFF", "evidence": c.evidence, "response_ms": c.response_ms,
+                        "last_checked": c.last_checked_at, "last_success": c.last_success_at} for c in ctx.db.scalars(q)]}
+
+
+def get_certificates(ctx: Ctx, a: NoArgs) -> dict:
+    q = ctx.rows(Certificate, Certificate.is_current).order_by(Certificate.not_after).limit(60)
+    return {"certificates": [{"host": c.host, "port": c.port, "subject": c.subject, "issuer": c.issuer, "valid_until": c.not_after, "days_left": (c.not_after - now()).days,
+                              "chain_trusted": c.chain_ok,
+                              "host_name_matches": c.hostname_ok, "encryption": c.grade, "problem": c.chain_error} for c in ctx.db.scalars(q)]}
+
+
+def get_interface_traffic(ctx: Ctx, a: InterfaceArg) -> dict:
+    d = _find(ctx, NetworkDevice, a.device)
+    since, s = now() - timedelta(hours=24), InterfaceSample
+    out = []
+    for i in ctx.db.scalars(select(DeviceInterface).where(DeviceInterface.device_id == d.id).order_by(DeviceInterface.name)):
+        if a.interface and service._ifname(a.interface) != service._ifname(i.name):
+            continue
+        avg_rx, avg_tx, max_rx, max_tx, err, drop = ctx.db.execute(select(func.avg(s.rx_bps), func.avg(s.tx_bps), func.max(s.rx_bps), func.max(s.tx_bps), func.sum(s.errors), func.sum(s.discards))
+                                                                   .where(s.device_id == d.id, s.interface_name == i.name, s.at >= since)).one()
+        if a.interface or i.rx_bps or i.tx_bps or avg_rx:
+            def mb(v):
+                return None if v is None else round(float(v) / 1e6, 2)
+            out.append({"interface": i.name, "speed_mbps": mb(i.speed_bps), "now_in_mbps": mb(i.rx_bps), "now_out_mbps": mb(i.tx_bps), "day_average_in_mbps": mb(avg_rx),
+                        "day_average_out_mbps": mb(avg_tx), "day_peak_in_mbps": mb(max_rx), "day_peak_out_mbps": mb(max_tx), "day_errors": int(err or 0), "day_discards": int(drop or 0)})
+    return {"device": d.name, "last_read": d.collected_at, "interfaces": sorted(out, key=lambda x: -(x["day_peak_in_mbps"] or 0) - (x["day_peak_out_mbps"] or 0))[:30]}
+
+
+def search_syslog(ctx: Ctx, a: SyslogArg) -> dict:
+    q = ctx.rows(SyslogMessage, SyslogMessage.at >= now() - timedelta(hours=a.hours), SyslogMessage.severity <= a.max_severity)
+    if a.device:
+        q = q.where(SyslogMessage.device_id == _find(ctx, NetworkDevice, a.device).id)
+    if a.text:
+        q = q.where(SyslogMessage.message.icontains(a.text, autoescape=True))
+    names = dict(ctx.db.execute(select(NetworkDevice.id, NetworkDevice.name).where(NetworkDevice.group_id == ctx.group_id)).all())
+    return {"messages": [{"at": m.at, "device": names.get(m.device_id), "severity": SEVERITY[m.severity], "program": m.program, "text": m.message[:300]}
+                         for m in ctx.db.scalars(q.order_by(SyslogMessage.id.desc()).limit(40))]}
+
+
 REGISTRY: dict[str, tuple[Callable[[Ctx, Any], dict], type[Args], str]] = {
     "search_client": (search_client, SearchArg, "Find clients by part of a name, code or location"),
     "get_client_details": (get_client_details, ClientArg, "Location, code and transmission summary of one client"),
@@ -370,6 +423,10 @@ REGISTRY: dict[str, tuple[Callable[[Ctx, Any], dict], type[Args], str]] = {
     "list_reminders": (list_reminders, NoArgs, "Open reminders and follow-ups with their due dates"),
     "missing_information": (missing_information, NoArgs, "What is still missing in transmission plans, devices and WireGuard sites"),
     "list_registered": (list_registered, NoArgs, "Everything the user has registered: branches, devices, LANs, services, WireGuard peers, notes, documents"),
+    "get_service_checks": (get_service_checks, ListArg, "Results of ping, TCP, HTTP, HTTPS, TLS, DNS and NTP checks, optionally with one status"),
+    "get_certificates": (get_certificates, NoArgs, "TLS certificates with expiry, chain and encryption results"),
+    "get_interface_traffic": (get_interface_traffic, InterfaceArg, "Current traffic and the last 24 hours of a device's ports, with errors and discards"),
+    "search_syslog": (search_syslog, SyslogArg, "Log messages that devices sent"),
     "validate_transmission": (validate_transmission, ClientArg, "What is confirmed and what is not confirmed about a client's paths"),
     "prepare_voice_record": (prepare_voice_record, TextArg, "Prepare (not save) a transmission record when the user describes a new path"),
     "prepare_excel_import": (prepare_excel_import, NoArgs, "How to import from Excel and which imports wait for confirmation"),

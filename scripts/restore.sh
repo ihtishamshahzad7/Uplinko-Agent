@@ -17,7 +17,8 @@ fi
 say "Saving the current state first"; bash "$APP_DIR/scripts/backup.sh"
 owner=$(setting DB_OWNER_USER); db=$(setting DB_NAME)
 say "Restoring"
-compose stop api worker >/dev/null 2>&1
+parts=(api worker); [[ -z $(setting SYSLOG_PORT) ]] || parts+=(syslog)
+compose stop "${parts[@]}" >/dev/null 2>&1
 compose exec -T db dropdb -U "$owner" --maintenance-db=postgres --if-exists --force "$db"
 compose exec -T db createdb -U "$owner" --maintenance-db=postgres "$db"
 compose exec -T db pg_restore -U "$owner" -d "$db" --exit-on-error < "$tmp/database.dump"

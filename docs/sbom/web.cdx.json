@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:731dbbf7-f4b0-4979-8216-1999fe06ccad",
+  "serialNumber": "urn:uuid:12ec4c9b-a969-4872-b859-757e177a6182",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-27T10:51:54.196Z",
+    "timestamp": "2026-12-27T15:01:09.343Z",
     "lifecycles": [
       {
         "phase": "build"
@@ -19,13 +19,13 @@
       }
     ],
     "component": {
-      "bom-ref": "uplinko-agent-web@1.1.0",
+      "bom-ref": "uplinko-agent-web@1.2.0",
       "type": "library",
       "name": "web",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "scope": "required",
       "description": "Uplinko Agent web client. Designed by DadaDevourer.",
-      "purl": "pkg:npm/uplinko-agent-web@1.1.0",
+      "purl": "pkg:npm/uplinko-agent-web@1.2.0",
       "properties": [
         {
           "name": "cdx:npm:package:path",
@@ -326,52 +326,6 @@
         {
           "alg": "SHA-512",
           "content": "c133f37f59bc6651253232d2002dcc0bba46fee734f0f98f561ec63b3bcf0fb267cc26eab985c2b3e50104de5e14777ad376b0360e5da0ef96f647ad61487aa5"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "OFL-1.1"
-          }
-        }
-      ]
-    },
-    {
-      "bom-ref": "@fontsource/ibm-plex-sans-arabic@6.0.0",
-      "type": "library",
-      "name": "@fontsource/ibm-plex-sans-arabic",
-      "version": "6.0.0",
-      "scope": "required",
-      "description": "Self-host the IBM Plex Sans Arabic font.",
-      "purl": "pkg:npm/%40fontsource/ibm-plex-sans-arabic@6.0.0",
-      "properties": [
-        {
-          "name": "cdx:npm:package:path",
-          "value": "node_modules/@fontsource/ibm-plex-sans-arabic"
-        }
-      ],
-      "externalReferences": [
-        {
-          "type": "distribution",
-          "url": "https://registry.npmjs.org/@fontsource/ibm-plex-sans-arabic/-/ibm-plex-sans-arabic-6.0.0.tgz"
-        },
-        {
-          "type": "vcs",
-          "url": "git+https://github.com/fontsource/font-files.git"
-        },
-        {
-          "type": "website",
-          "url": "https://fontsource.org/fonts/ibm-plex-sans-arabic"
-        },
-        {
-          "type": "issue-tracker",
-          "url": "https://github.com/fontsource/font-files/issues"
-        }
-      ],
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "668f61f20d9ac5d71d41ebc7cee20bf9c8f397bb1902353263f4a8609ff9461664bea840e44d462c6210cb19be7f3ddc286d578b36a64ce24d508fab478184ff"
         }
       ],
       "licenses": [
@@ -739,6 +693,56 @@
       ]
     },
     {
+      "bom-ref": "@rolldown/binding-linux-x64-musl@1.6.0",
+      "type": "library",
+      "name": "@rolldown/binding-linux-x64-musl",
+      "version": "1.6.0",
+      "scope": "optional",
+      "description": "Fast JavaScript/TypeScript bundler in Rust with Rollup-compatible API.",
+      "purl": "pkg:npm/%40rolldown/binding-linux-x64-musl@1.6.0",
+      "properties": [
+        {
+          "name": "cdx:npm:package:path",
+          "value": "node_modules/@rolldown/binding-linux-x64-musl"
+        },
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-x64-musl/-/binding-linux-x64-musl-1.6.0.tgz"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/rolldown/rolldown.git"
+        },
+        {
+          "type": "website",
+          "url": "https://rolldown.rs/"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/rolldown/rolldown/issues"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "3b17a126ffaf2b52660fde7468327ad1276e9f3456817b37084bb42fb4d239b10df4a2df2ba8afb33376b7b53e632779a052bb96d9247dddc801d8a8e6dae227"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
       "bom-ref": "@rolldown/pluginutils@1.1.2",
       "type": "library",
       "name": "@rolldown/pluginutils",
@@ -926,6 +930,55 @@
         {
           "alg": "SHA-512",
           "content": "e2ec50bed06f3ee21d975dd67d4063f713191c7d783ed1d9f0e65db4b99dc83b46ebab026b5b79f7d3594fe8da82453346d5a1bae975a91650d67009b1c5cde6"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "bom-ref": "@tailwindcss/oxide-linux-x64-musl@4.3.5",
+      "type": "library",
+      "name": "@tailwindcss/oxide-linux-x64-musl",
+      "version": "4.3.5",
+      "scope": "optional",
+      "purl": "pkg:npm/%40tailwindcss/oxide-linux-x64-musl@4.3.5",
+      "properties": [
+        {
+          "name": "cdx:npm:package:path",
+          "value": "node_modules/@tailwindcss/oxide-linux-x64-musl"
+        },
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@tailwindcss/oxide-linux-x64-musl/-/oxide-linux-x64-musl-4.3.5.tgz"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/tailwindlabs/tailwindcss.git"
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/tailwindlabs/tailwindcss#readme"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/tailwindlabs/tailwindcss/issues"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "d09400cecee3c1b03b3bafb3fda754f89937017c2cbb79e9021b6be5eb1c5d2ed3a84a9671a0d5eea1ee23ed15cbf29046e5469cb41111c4895986aec95de8aa"
         }
       ],
       "licenses": [
@@ -4450,6 +4503,56 @@
       ]
     },
     {
+      "bom-ref": "lightningcss-linux-x64-musl@1.33.0",
+      "type": "library",
+      "name": "lightningcss-linux-x64-musl",
+      "version": "1.33.0",
+      "scope": "optional",
+      "description": "A CSS parser, transformer, and minifier written in Rust",
+      "purl": "pkg:npm/lightningcss-linux-x64-musl@1.33.0",
+      "properties": [
+        {
+          "name": "cdx:npm:package:path",
+          "value": "node_modules/lightningcss-linux-x64-musl"
+        },
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/lightningcss-linux-x64-musl/-/lightningcss-linux-x64-musl-1.33.0.tgz"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/parcel-bundler/lightningcss.git"
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/parcel-bundler/lightningcss#readme"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/parcel-bundler/lightningcss/issues"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "4588986e4a24c34b6b7caaaacdf179e658229f010fac3dce2437d3b89cc5b3530aea21670de9dacf57ea2cbb57e084c6dce92d2505ce7936b0d5ac2b0409593f"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ]
+    },
+    {
       "bom-ref": "lru-cache@11.6.8",
       "type": "library",
       "name": "lru-cache",
@@ -6704,11 +6807,10 @@
   ],
   "dependencies": [
     {
-      "ref": "uplinko-agent-web@1.1.0",
+      "ref": "uplinko-agent-web@1.2.0",
       "dependsOn": [
         "@fontsource/ibm-plex-mono@6.0.1",
         "@fontsource/ibm-plex-sans@6.0.1",
-        "@fontsource/ibm-plex-sans-arabic@6.0.0",
         "@tanstack/react-query@5.108.11",
         "@xyflow/react@13.1.0",
         "react@19.3.1",
@@ -6755,10 +6857,6 @@
       "dependsOn": []
     },
     {
-      "ref": "@fontsource/ibm-plex-sans-arabic@6.0.0",
-      "dependsOn": []
-    },
-    {
       "ref": "@jridgewell/gen-mapping@0.3.13",
       "dependsOn": [
         "@jridgewell/sourcemap-codec@1.6.0",
@@ -6796,6 +6894,10 @@
       "dependsOn": []
     },
     {
+      "ref": "@rolldown/binding-linux-x64-musl@1.6.0",
+      "dependsOn": []
+    },
+    {
       "ref": "@rolldown/pluginutils@1.1.2",
       "dependsOn": []
     },
@@ -6814,12 +6916,17 @@
     {
       "ref": "@tailwindcss/oxide@4.3.5",
       "dependsOn": [
+        "@tailwindcss/oxide-linux-x64-musl@4.3.5",
         "@tailwindcss/oxide-linux-x64-gnu@4.3.5",
         "@tailwindcss/oxide-wasm32-wasi@4.3.5"
       ]
     },
     {
       "ref": "@tailwindcss/oxide-linux-x64-gnu@4.3.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "@tailwindcss/oxide-linux-x64-musl@4.3.5",
       "dependsOn": []
     },
     {
@@ -7254,11 +7361,16 @@
       "ref": "lightningcss@1.33.0",
       "dependsOn": [
         "detect-libc@2.1.2",
-        "lightningcss-linux-x64-gnu@1.33.0"
+        "lightningcss-linux-x64-gnu@1.33.0",
+        "lightningcss-linux-x64-musl@1.33.0"
       ]
     },
     {
       "ref": "lightningcss-linux-x64-gnu@1.33.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "lightningcss-linux-x64-musl@1.33.0",
       "dependsOn": []
     },
     {
@@ -7367,7 +7479,8 @@
       "dependsOn": [
         "@oxc-project/types@0.164.0",
         "@rolldown/pluginutils@1.1.2",
-        "@rolldown/binding-linux-x64-gnu@1.6.0"
+        "@rolldown/binding-linux-x64-gnu@1.6.0",
+        "@rolldown/binding-linux-x64-musl@1.6.0"
       ]
     },
     {

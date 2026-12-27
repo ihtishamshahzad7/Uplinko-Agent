@@ -4,18 +4,18 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from .api import auth, inventory, network, system, tenants, workspace
+from .api import auth, checks, inventory, network, system, tenants, workspace
 from .core.config import get_settings
 from .database.session import get_engine
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 _docs = get_settings().environment != "production"
 app = FastAPI(title="Uplinko Agent API", version=VERSION, description="Network intelligence agent. Designed by DadaDevourer.",
               docs_url="/api/docs" if _docs else None, redoc_url=None, openapi_url="/api/openapi.json" if _docs else None)
-for r in (auth.router, inventory.router, network.router, system.router, tenants.router, workspace.router):
+for r in (auth.router, inventory.router, network.router, system.router, tenants.router, workspace.router, checks.router):
     app.include_router(r, prefix="/api")
 
 

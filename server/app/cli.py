@@ -79,7 +79,6 @@ def main() -> int:
     sub.add_parser("download-voice-model")
     t = sub.add_parser("transcribe", help="benchmark the speech model on a file")
     t.add_argument("file")
-    t.add_argument("--language", default="")
     sub.add_parser("benchmark", help="measure the language model")
     sub.add_parser("openapi", help="print the API description")
     args = p.parse_args()
@@ -98,7 +97,7 @@ def main() -> int:
         from .voice_engine.engine import transcribe
         start = time.monotonic()
         with open(args.file, "rb") as f:
-            r = transcribe(f.read(), args.language)
+            r = transcribe(f.read())
         r["seconds_taken"] = round(time.monotonic() - start, 1)
         print(json.dumps(r, ensure_ascii=False, indent=2))
         return 0

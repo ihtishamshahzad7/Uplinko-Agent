@@ -1,5 +1,27 @@
 # Implementation matrix
 
+## 1.2.0: protocols, certificates and central schedule
+
+*Simulated* means tested against software that speaks the real protocol, not against the named hardware.
+
+| Requirement | State | Evidence |
+|---|---|---|
+| A. English only | complete | `app.test.tsx`: no language choice, no other script |
+| B1. SNMP v1, v2c, v3 | complete, real devices unverified | `test_snmp_v1_and_v2c`, `test_snmpv3_algorithms` against a real Net-SNMP agent |
+| B2. SSH | complete for MikroTik, Cisco, Huawei VRP; **partial** for Huawei OLT (version and boards) | `test_mikrotik_over_ssh`, `test_huawei_vrp`, `test_huawei_olt_session_sends_no_configuration` |
+| B3. Telnet, restricted | complete, real devices unverified | `test_cisco_over_telnet`, `test_telnet_needs_two_approvals_of_an_administrator` |
+| B4, C. TLS engine | complete; no STARTTLS, no revocation check | `test_certificate_*`, `test_old_protocols_and_weak_ciphers_*`, `test_certificate_life` against real OpenSSL servers |
+| B5. ICMP | complete | `test_ping_check` |
+| B6. HTTP and HTTPS | complete | `test_http_check`, `test_https_check_includes_the_certificate` |
+| B7. RouterOS API | complete since 1.0.0, real router unverified | `test_connectors.py` |
+| B8. Syslog | complete over UDP and TCP; no TLS | `test_syslog_*` |
+| B9. LLDP and CDP | complete over SNMP, Cisco and Huawei VRP command line; MikroTik neighbours over API and SSH | `test_snmp_v1_and_v2c`, `test_huawei_vrp` |
+| B10. DNS and NTP | complete | `test_dns_check` (Unbound), `test_ntp_against_chrony` |
+| D. SNMP engine | complete; **partial** vendor profiles: none for VSOL; Huawei, Cisco and MikroTik values unverified on hardware | `test_snmp_vendor_profiles`, `test_history_is_kept_and_old_values_are_removed` |
+| E. Read-only, approved addresses, encryption, isolation | complete | `test_nothing_but_read_commands_can_leave`, `test_only_approved_addresses`, `test_every_route_refuses_the_other_client`, `test_database_*` |
+| F. Central schedule | complete | `test_scheduler.py` |
+| G. Real MikroTik, Cisco and OLT | **not done**: no hardware available | see the acceptance test in TEST_REPORT.md |
+
 ## 1.1.0: central server for many clients
 
 | Requirement | Where | State |

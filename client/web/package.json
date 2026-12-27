@@ -1,6 +1,6 @@
 {
   "name": "uplinko-agent-web",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Uplinko Agent web client. Designed by DadaDevourer.",
   "license": "UNLICENSED",
@@ -13,7 +13,6 @@
   "dependencies": {
     "@fontsource/ibm-plex-mono": "6.0.1",
     "@fontsource/ibm-plex-sans": "6.0.1",
-    "@fontsource/ibm-plex-sans-arabic": "6.0.0",
     "@tanstack/react-query": "5.108.11",
     "@xyflow/react": "13.1.0",
     "react": "19.3.1",

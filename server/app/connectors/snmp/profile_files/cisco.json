@@ -1,0 +1,31 @@
+{
+  "name": "Cisco IOS, IOS XE and NX-OS",
+  "sys_object_id": [
+    "1.3.6.1.4.1.9"
+  ],
+  "source": "CISCO-PROCESS-MIB, CISCO-MEMORY-POOL-MIB, CISCO-ENVMON-MIB, ENTITY-MIB, CISCO-CDP-MIB",
+  "scalars": {},
+  "tables": {
+    "cpu_load": {
+      "oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8",
+      "reduce": "max"
+    },
+    "memory_used": {
+      "oid": "1.3.6.1.4.1.9.9.48.1.1.1.5",
+      "reduce": "sum"
+    },
+    "memory_free": {
+      "oid": "1.3.6.1.4.1.9.9.48.1.1.1.6",
+      "reduce": "sum"
+    },
+    "temperature": {
+      "oid": "1.3.6.1.4.1.9.9.13.1.3.1.3",
+      "reduce": "max"
+    },
+    "serial": {
+      "oid": "1.3.6.1.2.1.47.1.1.1.1.11",
+      "reduce": "first"
+    }
+  },
+  "cdp": true
+}

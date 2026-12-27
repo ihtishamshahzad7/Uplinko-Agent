@@ -6,7 +6,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=scripts/lib.sh
 source "$SRC/scripts/lib.sh"
 
-HOST="" DOMAIN="" EMAIL="" HTTP_PORT="" HTTPS_PORT="" BIND="" SKIP_MODELS=0 FORCE_OS=0
+HOST="" DOMAIN="" EMAIL="" HTTP_PORT="" HTTPS_PORT="" BIND="" SYSLOG_PORT="" SKIP_MODELS=0 FORCE_OS=0
 usage() {
   cat <<'T'
 Usage: sudo bash install.sh [options]
@@ -17,6 +17,8 @@ Usage: sudo bash install.sh [options]
   --port N            the one port of the application, default 443
   --bind ADDRESS      listen on one address of this server only (default: all)
   --http-port N       also open a port that redirects to HTTPS (off by default; "off" closes it again)
+  --syslog-port N     receive log messages from known devices on this port, UDP and TCP, for example 514
+                      (off by default; "off" closes it again)
   --skip-models       do not download the AI and speech models now
   --allow-other-os    continue on a system other than Ubuntu 24.04 (not tested)
 T
@@ -27,6 +29,7 @@ while (($#)); do
     --domain) DOMAIN=${2:?}; HOST=$DOMAIN; shift 2 ;;
     --email) EMAIL=${2:?}; shift 2 ;;
     --http-port) HTTP_PORT=${2:?}; shift 2 ;;
+    --syslog-port) SYSLOG_PORT=${2:?}; shift 2 ;;
     --bind) BIND=${2:?}; shift 2 ;;
     --port|--https-port) HTTPS_PORT=${2:?}; shift 2 ;;
     --skip-models) SKIP_MODELS=1; shift ;;
@@ -35,7 +38,7 @@ while (($#)); do
     *) usage; die "Unknown option: $1" ;;
   esac
 done
-for p in "${HTTP_PORT/#off/}" "$HTTPS_PORT"; do [[ -z $p || $p =~ ^[0-9]{1,5}$ ]] || die "Port must be a number"; done
+for p in "${HTTP_PORT/#off/}" "${SYSLOG_PORT/#off/}" "$HTTPS_PORT"; do [[ -z $p || $p =~ ^[0-9]{1,5}$ ]] || die "Port must be a number"; done
 [[ -z $HOST || $HOST =~ ^[A-Za-z0-9.:-]+$ ]] || die "--host must be a host name or IP address"
 [[ -z $BIND || $BIND =~ ^[0-9]+(\.[0-9]+){3}$ ]] || die "--bind must be an IPv4 address of this server"
 [[ -z $DOMAIN || $DOMAIN =~ ^([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$ ]] || die "--domain must be a full domain name"
@@ -60,10 +63,15 @@ if ((RAM < 12)); then warn "Less than 12 GB memory: qwen3:8b will not run well. 
 if [[ ! -d $APP_DIR ]] && ((DISK < 25)); then die "At least 25 GB of free disk space is needed."; fi
 
 [[ -f $ENV_FILE ]] && OLD=1 || OLD=0
-if ((OLD)); then HTTP_PORT=${HTTP_PORT:-$(setting HTTP_PORT)}; HTTPS_PORT=${HTTPS_PORT:-$(setting HTTPS_PORT)}; BIND=${BIND:-$(setting BIND_ADDRESS)}; fi
+if ((OLD)); then HTTP_PORT=${HTTP_PORT:-$(setting HTTP_PORT)}; HTTPS_PORT=${HTTPS_PORT:-$(setting HTTPS_PORT)}; BIND=${BIND:-$(setting BIND_ADDRESS)}; SYSLOG_PORT=${SYSLOG_PORT:-$(setting SYSLOG_PORT)}; fi
 HTTPS_PORT=${HTTPS_PORT:-443}; BIND=${BIND:-0.0.0.0}
 [[ -z $DOMAIN ]] || HTTP_PORT=${HTTP_PORT:-80}
 [[ $HTTP_PORT != off ]] || HTTP_PORT=""
+[[ $SYSLOG_PORT != off ]] || SYSLOG_PORT=""
+[[ -z $SYSLOG_PORT || $SYSLOG_PORT != "$HTTPS_PORT" && $SYSLOG_PORT != "$HTTP_PORT" ]] || die "The syslog port must differ from the web ports"
+if [[ -n $SYSLOG_PORT && -z $(docker ps -q --filter label=com.docker.compose.project=uplinko-agent --filter label=com.docker.compose.service=syslog 2>/dev/null || true) && -n $(ss -Hlnu "sport = :$SYSLOG_PORT"; ss -Hlnt "sport = :$SYSLOG_PORT") ]]; then
+  die "Port $SYSLOG_PORT is already used, probably by rsyslog. Choose another one with --syslog-port."
+fi
 [[ $BIND == 0.0.0.0 ]] || ip -4 -o addr show | grep -q " $BIND/" || die "$BIND is not an address of this server"
 [[ $HTTP_PORT != "$HTTPS_PORT" ]] || die "The two ports must be different"
 running_web=$(docker ps -q --filter label=com.docker.compose.project=uplinko-agent --filter label=com.docker.compose.service=web 2>/dev/null || true)
@@ -73,7 +81,7 @@ if [[ -z $running_web ]]; then
   done
 fi
 if [[ -n $DOMAIN && $HTTP_PORT != 80 ]]; then die "A Let's Encrypt certificate needs --http-port 80"; fi
-ok "Application port $HTTPS_PORT on $BIND${HTTP_PORT:+, redirect from port $HTTP_PORT}"
+ok "Application port $HTTPS_PORT on $BIND${HTTP_PORT:+, redirect from port $HTTP_PORT}${SYSLOG_PORT:+, device logs on port $SYSLOG_PORT}"
 
 say "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -126,6 +134,7 @@ else
   ok "Existing settings and secrets kept"
 fi
 set_setting HTTP_PORT "$HTTP_PORT"; set_setting HTTPS_PORT "$HTTPS_PORT"; set_setting BIND_ADDRESS "$BIND"
+set_setting SYSLOG_PORT "$SYSLOG_PORT"; set_setting SYSLOG_ENABLED "$([[ -n $SYSLOG_PORT ]] && echo true || echo false)"
 [[ -f $BACKUP_KEY ]] || (umask 077; openssl rand -base64 48 > "$BACKUP_KEY")
 mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
 mkdir -p "$STATE_DIR/control" "$STATE_DIR/acme"
@@ -167,7 +176,7 @@ systemctl enable uplinko-agent.service >>"$LOG" 2>&1
 systemctl enable --now uplinko-wg-status.timer uplinko-backup.timer uplinko-control.path >>"$LOG" 2>&1
 ok "Services running and enabled at boot"
 if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
-  for p in $HTTPS_PORT $HTTP_PORT; do ufw allow "$p/tcp" >>"$LOG"; done; ok "Firewall: port $HTTPS_PORT ${HTTP_PORT:+and $HTTP_PORT }allowed"
+  for p in $HTTPS_PORT $HTTP_PORT; do ufw allow "$p/tcp" >>"$LOG"; done; [[ -z $SYSLOG_PORT ]] || ufw allow "$SYSLOG_PORT" >>"$LOG"; ok "Firewall: port $HTTPS_PORT ${HTTP_PORT:+and $HTTP_PORT }allowed"
 fi
 
 command -v ufw >/dev/null && ufw status | grep -q '^Status: active' || echo "    Firewall: UFW is off. Allow only port $HTTPS_PORT${HTTP_PORT:+ and $HTTP_PORT} (and SSH) from your own networks; see SECURITY.md."

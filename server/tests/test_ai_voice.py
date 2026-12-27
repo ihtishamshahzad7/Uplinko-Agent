@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app.ai_engine import tools
+from app.ai_engine import agent, tools
 from app.core.config import get_settings
 from app.voice_engine import engine
 
@@ -95,11 +95,12 @@ def test_model_cannot_leave_its_group_or_tools(login, world, ai):
     assert "No exact match" in sent and "Unknown tool" in sent and "Invalid arguments" in sent and "MikroTik" not in sent
 
 
-def test_all_tools_run_and_are_audited(login, world, ai):
+def test_all_tools_run_and_are_audited(login, world, ai, monkeypatch):
+    monkeypatch.setattr(agent, "MAX_STEPS", 12)
     c = login("eng_a")
     c.post(f"/api/transmissions?group_id={world['a']}", json=draft())
     args = {"search_client": {"query": "azam"}, "get_client_details": {"client": "Azam Fiber"}, "get_device_status": {"device": "MikroTik-1"},
-            "get_interface_status": {"device": "MikroTik-1"}, "get_vlan_information": {"vlan": 100}, "validate_transmission": {"client": "Azam Fiber"},
+            "get_interface_status": {"device": "MikroTik-1"}, "get_interface_traffic": {"device": "MikroTik-1"}, "get_vlan_information": {"vlan": 100}, "validate_transmission": {"client": "Azam Fiber"},
             "get_primary_transmission": {"client": "Azam Fiber"}, "get_backup_transmission": {"client": "Azam Fiber"},
             "check_failover": {"client": "Azam Fiber"}, "changes_since_healthy": {"client": "Azam Fiber"}, "list_transmissions": {"location": "Wazirabad"},
             "search_information": {"query": "fiber"}, "prepare_voice_record": {"text": EN}}
@@ -123,10 +124,10 @@ def test_answer_without_model(login, world):
 
 def test_transcription_flow(login, world, monkeypatch, ai):
     """MOCK speech model."""
-    monkeypatch.setattr(engine, "transcribe", lambda data, lang, vocab: {"text": ROMAN, "language": "ur", "probability": .9, "duration": 5, "model": "mock"})
+    monkeypatch.setattr(engine, "transcribe", lambda data, vocab: {"text": ROMAN, "language": "ur", "probability": .9, "duration": 5, "model": "mock"})
     ai(extraction())
     c = login("eng_a")
-    r = c.post(f"/api/voice/transcribe?group_id={world['a']}", files={"file": ("a.webm", b"x")}, data={"language": "ur"}).json()
+    r = c.post(f"/api/voice/transcribe?group_id={world['a']}", files={"file": ("a.webm", b"x")}).json()
     e = c.post(f"/api/voice/extract?group_id={world['a']}&session_id={r['session_id']}", json={"text": r["text"]}).json()
     s = c.post(f"/api/transmissions?group_id={world['a']}&allow_incomplete=true&voice_session_id={r['session_id']}", json=e["draft"])
     assert s.status_code == 201 and s.json()["source"] == "voice"

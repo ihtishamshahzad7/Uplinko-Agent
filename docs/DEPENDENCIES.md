@@ -10,10 +10,11 @@ Direct dependencies with the version that was tested. All transitive packages ar
 | [argon2-cffi](https://github.com/hynek/argon2-cffi/blob/main/CHANGELOG.md) | 25.1.0 | MIT | Password hashing |
 | [cryptography](https://github.com/pyca/cryptography) | 51.0.1 | Apache-2.0 OR BSD-3-Clause | Encryption of device passwords |
 | [defusedxml](https://github.com/tiran/defusedxml) | 0.7.1 | PSFL; Python Software Foundation License | Safe XML parsing for Excel |
+| [dnspython](https://www.dnspython.org) | 2.9.2 | ISC | DNS checks |
 | [fastapi](https://github.com/fastapi/fastapi) | 0.168.5 | MIT | HTTP API |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | 1.2.1 | MIT; MIT License | Speech to text |
 | [httpx](https://github.com/encode/httpx) | 0.29.0 | BSD-3-Clause | Calls to Ollama and LibreNMS |
-| [netmiko](https://github.com/ktbyers/netmiko) | 4.8.0 | MIT | Cisco SSH |
+| [netmiko](https://github.com/ktbyers/netmiko) | 4.8.0 | MIT | Cisco and Huawei command line |
 | [openpyxl](https://openpyxl.readthedocs.io) | 3.1.5 | MIT; MIT License | Excel files |
 | [paramiko](https://github.com/paramiko/paramiko) | 5.1.0 | LGPL-2.1 | SSH, host key check |
 | [psycopg](https://psycopg.org/) | 3.3.11 | LGPL-3.0-only | PostgreSQL driver |
@@ -30,7 +31,6 @@ Direct dependencies with the version that was tested. All transitive packages ar
 |---|---|---|---|
 | @fontsource/ibm-plex-mono | 6.0.1 | OFL-1.1 | Font |
 | @fontsource/ibm-plex-sans | 6.0.1 | OFL-1.1 | Font |
-| @fontsource/ibm-plex-sans-arabic | 6.0.0 | OFL-1.1 | Urdu text |
 | @tanstack/react-query | 5.108.11 | MIT | Data loading |
 | @xyflow/react | 13.1.0 | MIT | Diagrams |
 | react | 19.3.1 | MIT | User interface |

@@ -1,4 +1,5 @@
 """Read one device and store what it reported."""
+import ipaddress
 from dataclasses import asdict
 
 from sqlalchemy import delete, select
@@ -22,6 +23,7 @@ from ..models import (
     Vlan,
     now,
 )
+from ..monitoring import measure
 
 
 def config_for(db: Session, group_id: int) -> MonitoringConfig:
@@ -31,7 +33,7 @@ def config_for(db: Session, group_id: int) -> MonitoringConfig:
     return c or MonitoringConfig(
         group_id=group_id, enabled=True, poll_interval_seconds=s.poll_interval_seconds, full_collect_every=s.full_collect_every,
         timeout_seconds=s.device_timeout, retries=1, down_after_failures=s.down_after_failures, lan_test_enabled=True,
-        wg_handshake_max_age=s.wg_handshake_max_age)
+        wg_handshake_max_age=s.wg_handshake_max_age, history_interval_seconds=300, renew_reminder_days=30)
 
 
 def lan_prefixes(db: Session, dev: NetworkDevice) -> list[str]:
@@ -42,19 +44,30 @@ def lan_prefixes(db: Session, dev: NetworkDevice) -> list[str]:
     return sorted(set(db.scalars(q.where(TransmissionHop.device_id == dev.id, TransmissionPath.lan_cidr != ""))))[:200]
 
 
+def is_isolated(address: str, networks: list[str]) -> bool:
+    """Telnet is limited to private addresses inside networks that an administrator marked as isolated."""
+    ip = ipaddress.ip_address(address)
+    return ip.is_private and any(ip.version == n.version and ip in n for n in map(ipaddress.ip_network, networks or []))
+
+
 def build_target(db: Session, dev: NetworkDevice) -> Target:
     """Checks that the device may be contacted at all, then loads its credential."""
     g = db.get(Group, dev.group_id)
     if not dev.mgmt_address:
         raise ConnectorError("No management address is set")
     if not g or not is_authorized(dev.mgmt_address, g.authorized_networks):
-        raise ConnectorError(f"{dev.mgmt_address} is not inside the group's authorized networks. An administrator can add it under Groups.")
+        raise ConnectorError(f"{dev.mgmt_address} is not inside the group's authorized networks. An administrator can add it under Networks.")
+    if dev.access_method == "telnet":
+        if not is_isolated(dev.mgmt_address, g.telnet_networks):
+            raise ConnectorError("Telnet is only used inside an isolated management network that an administrator has set for this group")
+        if dev.telnet_approved_for != dev.mgmt_address:
+            raise ConnectorError("Telnet sends the password unencrypted. An administrator must approve it for this device first")
     cred = db.scalar(select(DeviceCredential).where(DeviceCredential.device_id == dev.id))
     if dev.access_method not in ("none", "ping") and not cred:
         raise ConnectorError("No read-only credential is saved for this device")
     return Target(address=dev.mgmt_address, username=cred.username if cred else "", secret=decrypt(cred.secret_enc) if cred else "",
-                  port=dev.port, timeout=config_for(db, dev.group_id).timeout_seconds, fingerprint=dev.host_fingerprint, vendor=dev.vendor,
-                  privacy_secret=decrypt(cred.privacy_enc) if cred and cred.privacy_enc else "", prefixes=lan_prefixes(db, dev))
+                  port=dev.port, timeout=dev.timeout_seconds or config_for(db, dev.group_id).timeout_seconds, fingerprint=dev.host_fingerprint, vendor=dev.vendor,
+                  privacy_secret=decrypt(cred.privacy_enc) if cred and cred.privacy_enc else "", options=dev.snmp_options or {}, prefixes=lan_prefixes(db, dev))
 
 
 def store(db: Session, dev: NetworkDevice, f: Facts) -> None:
@@ -65,9 +78,11 @@ def store(db: Session, dev: NetworkDevice, f: Facts) -> None:
     for k in ("identity", "model", "os_version", "uptime"):
         if getattr(f, k):
             setattr(dev, k, getattr(f, k)[:80 if k == "uptime" else 160])
+    dev.health = f.health or ({} if f.full else dev.health)
     dev.cpu_load, dev.memory_used_pct, dev.collect_warnings = f.cpu_load, f.memory_used_pct, f.warnings
     if f.identity or f.interfaces:
         dev.verification_state, dev.last_verified_at, dev.collected_at = "VERIFIED", t, t
+    every = config_for(db, dev.group_id).history_interval_seconds
     if f.interfaces:
         have = {i.name: i for i in db.scalars(select(DeviceInterface).where(DeviceInterface.device_id == dev.id))}
         for i in f.interfaces:
@@ -75,15 +90,11 @@ def store(db: Session, dev: NetworkDevice, f: Facts) -> None:
             if not row:
                 row = DeviceInterface(device_id=dev.id, name=i.name[:120], **base)
                 db.add(row)
-            row.kind, row.description, row.mac = i.kind[:40], i.description[:255], i.mac[:32]
+            row.kind, row.description, row.mac = (i.kind or row.kind or "")[:40], i.description[:255], (i.mac or row.mac or "")[:32]
+            measure.update_interface(db, dev, row, i, every, t)
             row.admin_up, row.oper_up, row.seen_at, row.last_verified_at = i.admin_up, i.oper_up, t, t
             if f.full:
                 row.vlans = i.vlans
-            if i.counters:
-                old = row.counters or {}
-                row.errors_added = sum(max(0, i.counters[k] - old[k]) for k in ("rx_errors", "tx_errors", "crc_errors")
-                                       if k in old and k in i.counters)
-                row.counters = i.counters
         for gone in have.values():
             if gone.source == "device":  # interfaces that a person entered stay
                 db.delete(gone)
@@ -103,6 +114,7 @@ def store(db: Session, dev: NetworkDevice, f: Facts) -> None:
                    if (i[:120], a[:64]) not in kept)
         db.add_all(IpPrefix(device_id=dev.id, prefix=r.prefix[:64], next_hop=r.next_hop[:160], protocol=r.protocol, active=r.active, **base)
                    for r in f.routes)
+    measure.store_device(db, dev, every, t)
     db.flush()
 
 
@@ -128,4 +140,5 @@ def discovered_neighbors(db: Session, group_id: int) -> list[dict]:
                 continue
             e = out.setdefault(n["name"], {"name": n["name"], "address": n["address"], "platform": n["platform"], "seen_by": []})
             e["seen_by"].append(f"{d.name} {n['local_interface']}")
+            e["protocol"] = e.get("protocol") or n.get("protocol", "")
     return sorted(out.values(), key=lambda x: x["name"])

@@ -14,6 +14,7 @@ import { Alerts } from "./pages/Alerts";
 import { Failover } from "./pages/Failover";
 import { Backup, Health, Settings } from "./pages/System";
 import { Groups, History, Locations, Organizations, Users } from "./pages/Admin";
+import { Certificates, CheckDetail, Checks, Logs, Schedule } from "./pages/Checks";
 import { ImportPage } from "./pages/Import";
 import { EventsPage, Monitoring } from "./pages/Monitoring";
 import { TopologyPage } from "./pages/TopologyPage";
@@ -27,6 +28,7 @@ const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } ca
 // [address, label, permission needed]
 const NAV: [string, [string, string, string?][]][] = [
   ["Network", [["/", "Overview"], ["/alerts", "Alerts"], ["/failover", "Primary and backup"], ["/ask", "Ask the agent", "assistant.use"], ["/topology", "Topology"], ["/monitoring", "Live monitoring"], ["/events", "Event history"]]],
+  ["Services", [["/checks", "Service checks"], ["/certificates", "Certificates"], ["/logs", "Device logs"], ["/schedule", "Collection schedule"]]],
   ["Teach", [["/voice", "By voice", "assistant.use"], ["/import", "From Excel", "records.write"]]],
   ["Inventory", [["/clients", "Customers and branches"], ["/organizations", "Organizations"], ["/devices", "Devices"], ["/mikrotik", "MikroTik"], ["/cisco", "Cisco"], ["/addressing", "LANs, VLANs, services"], ["/locations", "Locations"], ["/wireguard", "WireGuard"]]],
   ["Records", [["/incidents", "Incidents"], ["/reminders", "Reminders"], ["/notes", "Notes and documents"], ["/secrets", "Secrets", "secrets.use"], ["/history", "Change history"]]],
@@ -76,7 +78,7 @@ export function App() {
           </div>
           <div className={`${open ? "block" : "hidden"} px-3 pb-4 md:flex md:flex-1 md:flex-col`}>
             <label className="mb-4 block px-1 text-[13px] text-muted">{me.data.tenant ?? "Network"}
-              <select className="input mt-1 font-medium text-ink" value={group?.id ?? ""} onChange={(e) => { ctx.setGroup(Number(e.target.value)); if (/^\/(clients|devices)\/\d+/.test(loc.pathname)) nav("/" + loc.pathname.split("/")[1]); }}>
+              <select className="input mt-1 font-medium text-ink" value={group?.id ?? ""} onChange={(e) => { ctx.setGroup(Number(e.target.value)); if (/^\/(clients|devices|checks)\/\d+/.test(loc.pathname)) nav("/" + loc.pathname.split("/")[1]); }}>
                 {!groups.data?.length && <option value="">No network yet</option>}
                 {[...new Set(groups.data?.map((g) => g.tenant ?? ""))].sort().map((t) => {
                   const opts = groups.data!.filter((g) => (g.tenant ?? "") === t).map((g) => <option key={g.id} value={g.id}>{g.name}{pulse.data?.groups[g.id] ? ` (${pulse.data.groups[g.id]} new alerts)` : ""}</option>);
@@ -124,6 +126,7 @@ export function App() {
                 <Route path="/incidents" element={<Incidents />} /><Route path="/reminders" element={<Reminders />} /><Route path="/secrets" element={<Secrets />} /><Route path="/settings" element={<Settings key={group.id} />} />
                 <Route path="/mikrotik" element={<Devices key="m" view="mikrotik" />} /><Route path="/cisco" element={<Devices key="c" view="cisco" />} />
                 <Route path="/voice" element={<Voice key={group.id} />} /><Route path="/import" element={<ImportPage key={group.id} />} />
+                <Route path="/checks" element={<Checks />} /><Route path="/checks/:id" element={<CheckDetail />} /><Route path="/certificates" element={<Certificates key={group.id} />} /><Route path="/logs" element={<Logs key={group.id} />} /><Route path="/schedule" element={<Schedule />} />
                 <Route path="/devices" element={<Devices />} /><Route path="/devices/:id" element={<DeviceDetail />} />
                 <Route path="/locations" element={<Locations />} /><Route path="/wireguard" element={<Wireguard />} /><Route path="/history" element={<History />} />
                 <Route path="*" element={<Page title="Page not found"><Link className="underline" to="/">Go to the overview</Link></Page>} />

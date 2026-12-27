@@ -6,15 +6,17 @@ import logging
 import signal
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .. import connectors
 from ..alerts.engine import affected_clients, close_orphans, sync
+from ..checks.service import run_check
 from ..connectors.base import AuthError, ConnectorError, FingerprintMismatch
 from ..core import runtime
 from ..core.config import get_settings
@@ -26,12 +28,15 @@ from ..models import (
     Conversation,
     DeviceInterface,
     FailoverAssessment,
-    Group,
+    InterfaceSample,
+    Measurement,
     MonitoringCheck,
+    MonitoringConfig,
     MonitoringEvent,
     NetworkDevice,
+    ServiceCheck,
     StatusHistory,
-    Tenant,
+    SyslogMessage,
     Transmission,
     TransmissionPath,
     UserSession,
@@ -43,8 +48,10 @@ from ..models import (
 from ..services import reminders
 from ..transmission.service import find_interface, verify_group
 from ..wireguard.status import update_peers
+from . import scheduler
 from .correlate import HopState, PathInput, PathResult, PortState, assess, device_state, is_stale, path_state
 from .recorder import last_healthy, record
+from .scheduler import Job
 
 log = logging.getLogger("uplinko.worker")
 stop = threading.Event()
@@ -61,13 +68,14 @@ def tunnel_state(db: Session, site_id: int | None) -> str | None:
 
 
 # ---------------------------------------------------------------- devices
-def poll_device(device_id: int, full: bool) -> None:
+def poll_device(device_id: int, full: bool) -> tuple[bool, str, bool]:
+    """Reads one device and records the result. Returns (answered, error, login refused)."""
     with system_session() as db:
         dev = db.get(NetworkDevice, device_id)
         if not dev:
-            return
-        cfg = config_for(db, dev.group_id)
-        retries, threshold = cfg.retries, cfg.down_after_failures
+            return False, "The device was deleted", False
+        cfg, refused = config_for(db, dev.group_id), False
+        retries, threshold = cfg.retries if dev.retries is None else dev.retries, cfg.down_after_failures
         error, ok, blocked, ping = "", False, "", None
         address, method = dev.mgmt_address, dev.access_method
         full = full or dev.collected_at is None
@@ -84,7 +92,7 @@ def poll_device(device_id: int, full: bool) -> None:
                     ok = True
                     break
                 except (AuthError, FingerprintMismatch) as e:
-                    blocked = str(e)  # it answered, so this is not an outage, and retrying could lock the account
+                    refused, blocked = isinstance(e, AuthError), str(e)  # it answered, so this is not an outage, and retrying could lock the account
                     break
                 except ConnectorError as e:
                     error = str(e)
@@ -103,6 +111,42 @@ def poll_device(device_id: int, full: bool) -> None:
             passed = ok
         apply_device_state(db, dev, state, ev, passed, bool(blocked), tunnel)
         db.commit()
+        return ok, blocked or error, refused
+
+
+def run_job(job: Job, who: str) -> None:
+    """One scheduled or requested collection. The lease is always returned, whatever happens."""
+    ok, error, refused = False, "", False
+    try:
+        if job.target_type == "device":
+            with system_session() as db:
+                every = config_for(db, job.group_id).full_collect_every
+            ok, error, refused = poll_device(job.target_id, job.runs % every == 0)
+        else:
+            with system_session() as db:
+                ok, error = run_check(db, job.target_id)
+    except Exception as e:
+        log.exception("%s %s failed", job.target_type, job.target_id)
+        error = f"Internal error ({type(e).__name__}); see the worker log"
+    with system_session() as db:
+        scheduler.finish(db, job, who, ok, "" if ok else error, backoff=refused)
+
+
+def poll_fresh(device_id: int, group_id: int) -> None:
+    """Reads a device now. If it is being read already, waits for that reading instead of starting a second one."""
+    who, started = scheduler.owner("evaluate"), time.monotonic()
+    while time.monotonic() - started < 60 and not stop.is_set():
+        with system_session() as db:
+            job = scheduler.claim(db, "device", device_id, group_id, who)
+        if job:
+            if time.monotonic() - started < 0.5:
+                ok, error, refused = poll_device(device_id, True)
+            else:  # somebody else has just finished
+                ok, error, refused = True, "", False
+            with system_session() as db:
+                scheduler.finish(db, job, who, ok, error, backoff=refused)
+            return
+        stop.wait(0.5)
 
 
 def apply_device_state(db: Session, dev: NetworkDevice, state: str, ev: str, passed: bool | None, blocked: bool, tunnel: str | None) -> None:
@@ -153,7 +197,7 @@ def evaluate_path(db: Session, path: TransmissionPath, t: Transmission) -> PathR
         if not d:
             continue
         monitored = d.polling_enabled and d.access_method != "none"
-        status = "STALE" if is_stale(d.status_checked_at, ts, cfg.stale_after) else d.status
+        status = "STALE" if is_stale(d.status_checked_at, ts, stale_after(d.poll_interval_seconds, cfg)) else d.status
         ifaces = list(db.scalars(select(DeviceInterface).where(DeviceInterface.device_id == d.id)))
         ports = []
         for port in dict.fromkeys(filter(None, (h.ingress_interface, h.egress_interface))):
@@ -214,7 +258,7 @@ def evaluate_transmission(db: Session, t: Transmission) -> None:
         ids = [h.device_id for h in backup.hops if h.device and h.device.polling_enabled and h.device.access_method != "none"]
         db.commit()
         for i in ids:
-            poll_device(i, True)
+            poll_fresh(i, t.group_id)
         db.expire_all()
         checked_live = bool(ids)
     br = evaluate_path(db, backup, t) if backup else None
@@ -269,10 +313,14 @@ def evaluate_all(db: Session, groups: list[int]) -> None:
 
 
 # ---------------------------------------------------------------- housekeeping
+def stale_after(own_interval: int | None, cfg: MonitoringConfig) -> int:
+    return max(own_interval * 5, 300) if own_interval else cfg.stale_after
+
+
 def mark_stale(db: Session, groups: list[int]) -> None:
     t = now()
     for d in db.scalars(select(NetworkDevice).where(NetworkDevice.group_id.in_(groups), NetworkDevice.status_checked_at.is_not(None))):
-        if not is_stale(d.status_checked_at, t, config_for(db, d.group_id).stale_after):
+        if not is_stale(d.status_checked_at, t, stale_after(d.poll_interval_seconds, config_for(db, d.group_id))):
             continue
         if not d.polling_enabled:
             if d.status != "UNKNOWN":
@@ -285,6 +333,17 @@ def mark_stale(db: Session, groups: list[int]) -> None:
             record(db, d.group_id, "device", d.id, d.name, "management", "STALE", d.status_evidence)
             sync(db, d.group_id, "stale_data", "device", d.id, d.name, True, "minor", f"{d.name} has no recent data", d.status_evidence,
                  device_id=d.id, location_id=d.location_id)
+    for c in db.scalars(select(ServiceCheck).where(ServiceCheck.group_id.in_(groups), ServiceCheck.last_checked_at.is_not(None))):
+        if not is_stale(c.last_checked_at, t, max(c.interval_seconds * 5, 300)):
+            continue
+        state = "STALE" if c.enabled else "UNKNOWN"
+        if c.state != state:
+            c.state, c.evidence = state, "No recent check" if c.enabled else "The check is switched off"
+            record(db, c.group_id, "check", c.id, c.name, c.kind, state, c.evidence)
+        sync(db, c.group_id, "stale_data", "check", c.id, c.name, c.enabled, "minor", f"{c.name} has no recent data", c.evidence, device_id=c.device_id, client_id=c.client_id)
+        if not c.enabled:
+            for kind in ("service_down", "service_degraded", "monitoring_failed", "certificate_expiring", "certificate_invalid", "weak_tls"):
+                sync(db, c.group_id, kind, "check", c.id, c.name, False, evidence="The check was switched off")
     db.commit()
 
 
@@ -324,6 +383,10 @@ def cleanup(db: Session) -> None:
     db.execute(delete(Alert).where(Alert.recovered_at < keep))
     db.execute(delete(Conversation).where(Conversation.updated_at < t - timedelta(days=rt["conversation_retention_days"])))
     db.execute(delete(UserSession).where(UserSession.expires_at < t))
+    old = t - timedelta(days=rt["measurement_retention_days"])
+    db.execute(delete(Measurement).where(Measurement.at < old))
+    db.execute(delete(InterfaceSample).where(InterfaceSample.at < old))
+    db.execute(delete(SyslogMessage).where(SyslogMessage.at < t - timedelta(days=rt["syslog_retention_days"])))
     db.commit()
     audio = Path(s.audio_dir)
     if audio.is_dir():
@@ -332,38 +395,115 @@ def cleanup(db: Session) -> None:
                 f.unlink(missing_ok=True)
 
 
-def cycle(n: int, groups: list[int] | None = None) -> None:
-    """Check the given groups (default: all enabled groups) once. n counts cycles; every Nth reads routes, VLANs and neighbours too."""
-    started = time.monotonic()
+def evaluate_groups(groups: list[int]) -> None:
+    """Turns the newest readings into path states, alerts and failover assessments."""
     with system_session() as db:
-        check_tunnels(db)
-        off = select(Tenant.id).where(Tenant.status == "disabled")
-        active = select(Group.id).where(or_(Group.tenant_id.is_(None), Group.tenant_id.not_in(off)))
-        every = {g: config_for(db, g) for g in db.scalars(active) if groups is None or g in groups}
-        groups = [g for g, c in every.items() if c.enabled]
-        full = {g: n % every[g].full_collect_every == 0 for g in groups}
-        todo = db.execute(select(NetworkDevice.id, NetworkDevice.group_id).where(
-            NetworkDevice.group_id.in_(groups), NetworkDevice.polling_enabled, NetworkDevice.access_method != "none")).all()
-        db.commit()
-    with ThreadPoolExecutor(get_settings().poll_workers) as pool:
-        for i, fut in [(i, pool.submit(poll_device, i, full[g])) for i, g in todo]:
-            try:
-                fut.result()
-            except Exception:
-                log.exception("Polling device %s failed", i)
-    with system_session() as db:
-        update_librenms(db)
         mark_stale(db, groups)
         evaluate_all(db, groups)
-        if n % 60 == 0:
-            cleanup(db)
-        heartbeat(db, len(todo), time.monotonic() - started)
 
 
-def heartbeat(db: Session, devices: int, seconds: float) -> None:
-    old = runtime.read(db, "worker") or {}
-    work = {"devices": devices, "seconds": round(seconds, 1)} if devices else {k: old.get(k, 0) for k in ("devices", "seconds")}
-    runtime.write(db, "worker", {"at": now().isoformat(), **work})
+def cycle(n: int, groups: list[int] | None = None) -> None:
+    """One complete pass in a fixed order: read everything once, then evaluate. The service itself runs the schedule in Monitor."""
+    who = scheduler.owner("cycle")
+    with system_session() as db:
+        check_tunnels(db)
+        every = {g: c for g, c in scheduler.active_groups(db).items() if groups is None or g in groups}
+        groups = list(every)
+        devices = db.execute(select(NetworkDevice.id, NetworkDevice.group_id).where(
+            NetworkDevice.group_id.in_(groups), NetworkDevice.polling_enabled, NetworkDevice.access_method != "none")).all()
+        checks = db.execute(select(ServiceCheck.id, ServiceCheck.group_id).where(ServiceCheck.group_id.in_(groups), ServiceCheck.enabled)).all()
+        todo = [("device", i, g, 0 if n % every[g].full_collect_every == 0 else 1) for i, g in devices] + [("check", i, g, 0) for i, g in checks]
+        jobs = [scheduler.Job(j.target_type, j.target_id, j.group_id, runs) for kind, i, g, runs in todo if (j := scheduler.claim(db, kind, i, g, who))]
+    with ThreadPoolExecutor(get_settings().poll_workers) as pool:
+        list(pool.map(lambda j: run_job(j, who), jobs))
+    evaluate_groups(groups)
+    with system_session() as db:
+        update_librenms(db)
+        cleanup(db)
+        heartbeat(db)
+
+
+class Monitor:
+    """Keeps the pool busy with whatever is due, and evaluates a group soon after its readings are in."""
+
+    def __init__(self) -> None:
+        self.workers = get_settings().poll_workers
+        self.who = scheduler.owner("worker")
+        self.pool = ThreadPoolExecutor(self.workers, thread_name_prefix="collect")
+        self.judge = ThreadPoolExecutor(2, thread_name_prefix="evaluate")
+        self.running: dict[Future, Job] = {}
+        self.judging: dict[Future, int] = {}
+        self.dirty: dict[int, float] = {}       # group -> when its first unevaluated reading came in
+        self.evaluated: dict[int, float] = {}
+        self.timers: dict[str, float] = {}
+        self.intervals: dict[int, int] = {}
+
+    def due(self, name: str, seconds: float) -> bool:
+        t = time.monotonic()
+        if t - self.timers.get(name, -1e9) < seconds:
+            return False
+        self.timers[name] = t
+        return True
+
+    def step(self) -> None:
+        for f in [f for f in self.running if f.done()]:
+            self.dirty.setdefault(self.running.pop(f).group_id, time.monotonic())
+        for f in [f for f in self.judging if f.done()]:
+            if e := f.exception():
+                log.error("Evaluating group %s failed", self.judging[f], exc_info=e)
+            self.judging.pop(f)
+        if self.due("sync", 5):
+            with system_session() as db:
+                scheduler.sync_jobs(db)
+                self.intervals = {g: c.poll_interval_seconds for g, c in scheduler.active_groups(db).items()}
+                if sent := reminders.process(db):
+                    log.info("%d reminder(s) became due", sent)
+                heartbeat(db)
+        self.start_jobs()
+        self.start_evaluations()
+        if self.due("tunnels", 30):
+            with system_session() as db:
+                check_tunnels(db)
+        if self.due("librenms", 60):
+            with system_session() as db:
+                update_librenms(db)
+        if self.due("cleanup", 3600):
+            with system_session() as db:
+                cleanup(db)
+
+    def start_jobs(self) -> None:
+        free = self.workers - len(self.running)
+        if free <= 0:
+            return
+        used = Counter(j.group_id for j in self.running.values())
+        # One group with many slow devices may not take every worker away from the others.
+        full = {g for g, n in used.items() if n >= max(1, self.workers * 3 // 4)}
+        with system_session() as db:
+            jobs = scheduler.claim_due(db, self.who, free, full)
+        for j in jobs:
+            self.running[self.pool.submit(run_job, j, self.who)] = j
+
+    def start_evaluations(self) -> None:
+        t, busy = time.monotonic(), {j.group_id for j in self.running.values()}
+        for g, every in self.intervals.items():
+            if g in self.judging.values():
+                continue
+            since = self.dirty.get(g)
+            ready = since is not None and (g not in busy or t - since > 15) and t - self.evaluated.get(g, -1e9) >= 5
+            if ready or t - self.evaluated.get(g, -1e9) > every:
+                self.dirty.pop(g, None)
+                self.evaluated[g] = t
+                self.judging[self.judge.submit(evaluate_groups, [g])] = g
+
+    def close(self) -> None:
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.judge.shutdown(wait=False, cancel_futures=True)
+        with system_session() as db:
+            scheduler.release(db, "worker")
+
+
+def heartbeat(db: Session) -> None:
+    runtime.write(db, "worker", {"at": now().isoformat(), **scheduler.summary(db)})
     db.commit()
 
 
@@ -372,31 +512,21 @@ def main() -> None:
     logging.getLogger("paramiko").setLevel(logging.CRITICAL)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
-    due: dict[int, float] = {}
-    count: dict[int, int] = {}
-    beat = 0.0
+    monitor, started = Monitor(), False
     while not stop.is_set():
         try:
-            with system_session() as db:
-                cfg = {g: config_for(db, g).poll_interval_seconds for g in db.scalars(select(Group.id))}
-            t = time.monotonic()
-            for g in [g for g in cfg if due.get(g, 0) <= t]:
-                due[g] = t + cfg[g]
-                cycle(count.get(g, 0), [g])
-                count[g] = count.get(g, 0) + 1
-                log.info("group %d checked in %.1fs", g, time.monotonic() - t)
-                beat = time.monotonic()
-            with system_session() as db:
-                if sent := reminders.process(db):
-                    log.info("%d reminder(s) became due", sent)
-            if time.monotonic() - beat > 60:  # nothing was due, but the monitor is alive
+            if not started:
                 with system_session() as db:
-                    heartbeat(db, 0, 0)
-                beat = time.monotonic()
+                    left = scheduler.release(db, "worker") + scheduler.release(db, "evaluate")
+                log.info("monitoring started, %d unfinished collections released", left)
+                started = True
+            monitor.step()
         except Exception:
-            log.exception("Monitoring cycle failed")
+            log.exception("Monitoring step failed")
+            stop.wait(5)
         HEARTBEAT.touch()
-        stop.wait(5)
+        stop.wait(1)
+    monitor.close()
 
 
 if __name__ == "__main__":

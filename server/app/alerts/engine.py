@@ -7,6 +7,7 @@ from ..models import (
     Client,
     DeviceInterface,
     NetworkDevice,
+    ServiceCheck,
     Transmission,
     TransmissionHop,
     TransmissionPath,
@@ -20,8 +21,10 @@ EVENT_TYPES = {
     "end_to_end_failure": "End-to-end test failing", "device_unavailable": "Device unavailable", "interface_down": "Interface down",
     "vlan_inconsistency": "VLAN inconsistency", "route_inconsistency": "Route inconsistency", "wireguard_inactive": "WireGuard peer inactive",
     "monitoring_failed": "Monitoring not possible", "stale_data": "Monitoring data is stale",
+    "service_down": "Service not available", "service_degraded": "Service has a problem", "certificate_expiring": "Certificate expires",
+    "certificate_invalid": "Certificate not valid", "weak_tls": "Outdated encryption",
 }
-MODELS = {"path": TransmissionPath, "device": NetworkDevice, "interface": DeviceInterface, "peer": WireguardPeer}
+MODELS = {"path": TransmissionPath, "device": NetworkDevice, "interface": DeviceInterface, "peer": WireguardPeer, "check": ServiceCheck}
 ORDER = {"minor": 0, "major": 1, "critical": 2}
 
 

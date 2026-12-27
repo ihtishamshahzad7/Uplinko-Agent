@@ -26,7 +26,7 @@ def test_health_and_monitor_state(login, world):
 def test_settings(login, world):
     root = login("root")
     assert root.put("/api/system/settings", json={"session_hours": 0}).status_code == 422
-    assert root.put("/api/system/settings", json={"session_hours": 2, "voice_language": "en"}).status_code == 200
+    assert root.put("/api/system/settings", json={"session_hours": 2, "syslog_retention_days": 7}).status_code == 200
     r = root.get("/api/system/settings").json()
     assert r["session_hours"] == 2 and "password" not in json.dumps(r).lower()
     assert login("eng_a").put("/api/system/settings", json={}).status_code == 403

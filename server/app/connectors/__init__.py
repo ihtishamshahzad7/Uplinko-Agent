@@ -1,31 +1,40 @@
 """Single entry point for reading a device. No connector contains a write operation."""
-import subprocess
-
 from .base import ConnectorError, Facts, Target
+from .pinger import Ping, ping
+
+SSH_VENDORS = ("mikrotik", "cisco_ios", "cisco_xe", "cisco_nxos", "huawei_vrp", "huawei_olt")
+TELNET_VENDORS = ("cisco_ios", "cisco_xe", "cisco_nxos", "huawei_vrp", "huawei_olt")
+SNMP_VERSIONS = {"snmpv1": "1", "snmp": "2c", "snmpv3": "3"}
 
 
 def icmp(address: str) -> bool:
-    try:
-        r = subprocess.run(["ping", "-c", "3", "-i", "0.3", "-W", "2", address], capture_output=True, timeout=15, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return r.returncode == 0
+    return ping(address).received > 0
 
 
 def collect(method: str, target: Target, full: bool = True) -> Facts:
     if method in ("api", "api-ssl"):
         from .mikrotik.connector import collect as c
         return c(target, tls=method == "api-ssl", full=full)
-    if method == "ssh":
-        if not target.vendor.startswith("cisco"):
-            raise ConnectorError("SSH collection is only available for Cisco devices in V1")
+    if method in ("ssh", "telnet"):
+        if target.vendor not in (SSH_VENDORS if method == "ssh" else TELNET_VENDORS):
+            raise ConnectorError(f"{method.upper() if method == 'ssh' else 'Telnet'} collection is not available for this vendor. Use SNMP instead")
+        if target.vendor == "mikrotik":
+            from .mikrotik.ssh import collect as c5
+            return c5(target, full=full)
+        if target.vendor.startswith("huawei"):
+            from .cli.huawei import collect as c4
+            return c4(target, full=full, telnet=method == "telnet")
         from .cisco.connector import collect as c2
-        return c2(target, full=full)
-    if method in ("snmp", "snmpv3"):
+        return c2(target, full=full, telnet=method == "telnet")
+    if method in SNMP_VERSIONS:
         from .snmp.connector import collect as c3
-        return c3(target, v3=method == "snmpv3")
+        return c3(target, version=SNMP_VERSIONS[method], full=full)
     if method == "ping":
-        if not icmp(target.address):
+        p = ping(target.address)
+        if not p.received:
             raise ConnectorError("No ping reply")
-        return Facts()
+        return Facts(health={"rtt_ms": p.rtt_avg, "loss_pct": p.loss_pct})
     raise ConnectorError("No access method configured")
+
+
+__all__ = ["Ping", "SSH_VENDORS", "TELNET_VENDORS", "collect", "icmp", "ping"]
