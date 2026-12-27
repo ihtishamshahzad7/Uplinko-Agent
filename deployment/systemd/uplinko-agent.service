@@ -1,0 +1,15 @@
+[Unit]
+Description=Uplinko Agent
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/uplinko-agent start
+ExecStop=/usr/local/bin/uplinko-agent stop
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+# Security
+
+## Protections
+
+- Passwords: Argon2id, at least 12 characters, temporary passwords must be changed. Sign-in attempts are limited.
+- Sessions: random token, stored hashed, in an HttpOnly, Secure, SameSite=Strict cookie. Changing requests need a header that other sites cannot send.
+- Roles: administrator, engineer, operator (acknowledges alerts), viewer, each with stored permissions. Client accounts have a role of their own that can never hold administrator permissions. The account and the network of every record are checked in the API and again by PostgreSQL row-level security; a trigger sets the account of a record, so a request cannot choose it. The application's database role is not the owner and cannot bypass it.
+- Suspending or disabling an account ends its open sessions at once.
+- Client secrets (WireGuard keys, passwords) are encrypted, left out of lists, searches, exports and AI tools, and shown only after the password is entered again. Each view is recorded. Keys typed into notes, own fields or chats are refused or removed.
+- Device passwords are encrypted (Fernet) and never returned. Changing a device's address deletes its saved password.
+- Device identity: SSH host keys and RouterOS certificates are pinned on first contact. If one changes, the password is not sent.
+- Devices are contacted only inside networks that an administrator authorized. Clients can only request addresses, and an overlap with another account is pointed out.
+- Connectors have a fixed list of read commands. There is no write command in the code.
+- The AI has 23 typed, audited, read-only tools. It has no SQL, shell or device access, and it never sees credentials or keys.
+- WireGuard private and preshared keys: configuration files are parsed in the browser and secrets are dropped there. The host's status reader removes them before writing.
+- Containers run without capabilities where possible, with a read-only file system, as a normal user (api, worker). The database and Ollama have no published port.
+- Backups are encrypted with AES-256.
+- Backup and restore from the web page: the web container can only leave a small request file. A host service accepts two actions and only names of existing backups. A restore needs the administrator's password again.
+
+## Your part
+
+- If clients connect from the internet, forward only the application port and use a trusted certificate; see docs/INSTALL.md. Otherwise keep it inside your network or VPN.
+- Copy `/etc/uplinko-agent/backup.key` to a safe place.
+- Use a separate read-only account on every device.
+- Docker publishes ports before UFW rules apply, so UFW alone does not restrict the web page. Restrict the application port on the router or firewall in front of the server.
+
+## Known, accepted risks
+
+- **The administrator sees client data**, and holds the server key that decrypts secrets. Tell your clients. Secrets protect against leaks through lists, logs, exports and the AI, not against the person who runs the server.
+- **No second factor** at sign-in yet. This matters most when the page is open to the internet.
+- **Old Cisco software.** SSH servers that offer only SHA-1 are refused on purpose. See docs/DEVICE_SETUP.md for alternatives.
+- **First contact is trusted.** The key a device shows the first time is accepted. Make the first connection over a trusted path.
+- **SNMP v2c** has no encryption. Use it only inside a management network or tunnel.
+- **Self-signed certificate** by default. Install your own to remove the browser warning.
+
+## Report a problem
+
+Report security problems privately to the owner of this repository, not in a public issue.

@@ -1,0 +1,621 @@
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+VERIFICATION = ("LEARNED", "UNVERIFIED", "VERIFIED")
+STATUSES = ("HEALTHY", "DEGRADED", "DOWN", "UNKNOWN", "STALE", "UNVERIFIED")
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={
+        "ix": "ix_%(column_0_label)s", "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+        "ck": "ck_%(table_name)s_%(constraint_name)s", "fk": "fk_%(table_name)s_%(column_0_name)s",
+        "pk": "pk_%(table_name)s"})
+    type_annotation_map = {datetime: DateTime(timezone=True), dict[str, Any]: JSON, list[Any]: JSON}
+
+
+class Stamped:
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+
+class Owned(Stamped):
+    """Group-owned record. The migration puts every table with a group_id under row-level security."""
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    # The client account that owns the record. A database trigger copies it from the group, so it cannot be set wrongly.
+    tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    custom: Mapped[dict[str, Any]] = mapped_column(default=dict)  # the user's own fields: name -> text
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual, excel, voice, device, neighbor, librenms
+    source_ref: Mapped[str] = mapped_column(String(300), default="")  # file, sheet and row, or voice session
+    verification_state: Mapped[str] = mapped_column(String(12), default="LEARNED")
+    last_verified_at: Mapped[datetime | None]
+
+
+# ---------------------------------------------------------------- identity
+class Permission(Base):
+    __tablename__ = "permissions"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    description: Mapped[str] = mapped_column(String(200), default="")
+
+
+class RolePermission(Base):
+    __tablename__ = "role_permissions"
+    role_id: Mapped[int] = mapped_column(ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
+    permission: Mapped[str] = mapped_column(ForeignKey("permissions.name", ondelete="CASCADE"), primary_key=True)
+
+
+class Role(Stamped, Base):
+    __tablename__ = "roles"
+    name: Mapped[str] = mapped_column(String(20), unique=True)  # admin, engineer, operator, viewer
+    description: Mapped[str] = mapped_column(String(200), default="")
+    grants: Mapped[list[RolePermission]] = relationship(lazy="selectin", viewonly=True)
+
+
+class Tenant(Stamped, Base):
+    """A client account. Everything a client enters belongs to one of the client's groups, and so to its tenant."""
+    __tablename__ = "tenants"
+    name: Mapped[str] = mapped_column(String(160), unique=True)
+    status: Mapped[str] = mapped_column(String(12), default="active")  # active, suspended (no sign-in), disabled (no sign-in, no monitoring)
+    status_reason: Mapped[str] = mapped_column(String(300), default="")
+    contact_name: Mapped[str] = mapped_column(String(160), default="")
+    email: Mapped[str] = mapped_column(String(255), default="")
+    phone: Mapped[str] = mapped_column(String(64), default="")
+    address: Mapped[str] = mapped_column(Text, default="")
+    about: Mapped[str] = mapped_column(Text, default="")
+    custom: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    permissions: Mapped[list[Any]] = mapped_column(default=list)      # what the administrator allows this client to do
+    save_conversations: Mapped[bool] = mapped_column(Boolean, default=True)
+    max_devices: Mapped[int] = mapped_column(default=200)
+    max_storage_mb: Mapped[int] = mapped_column(default=200)
+    internal_notes: Mapped[str] = mapped_column(Text, default="")     # never shown to the client
+
+
+class User(Stamped, Base):
+    __tablename__ = "users"
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    full_name: Mapped[str] = mapped_column(String(120), default="")
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"))
+    tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_login_at: Mapped[datetime | None]
+    role: Mapped[Role] = relationship(lazy="joined")
+    tenant: Mapped[Tenant | None] = relationship(lazy="select")  # loaded only after the session scope is set
+    memberships: Mapped[list["GroupMembership"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    visible_groups = frozenset()  # filled for each request by auth.deps
+
+
+class UserSession(Stamped, Base):
+    __tablename__ = "user_sessions"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime]
+    client_ip: Mapped[str] = mapped_column(String(64), default="")
+
+
+class Group(Stamped, Base):
+    __tablename__ = "groups"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", postgresql_nulls_not_distinct=True),)
+    tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    custom: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    requested_networks: Mapped[list[Any]] = mapped_column(default=list)  # asked for by a client, waiting for an administrator
+    description: Mapped[str] = mapped_column(Text, default="")
+    # Networks an admin allows the server to contact for this group. Empty = contact nothing.
+    authorized_networks: Mapped[list[Any]] = mapped_column(default=list)
+
+
+class GroupMembership(Stamped, Base):
+    __tablename__ = "group_memberships"
+    __table_args__ = (UniqueConstraint("user_id", "group_id"),)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"))
+
+
+# ---------------------------------------------------------------- inventory
+class Location(Owned, Base):
+    __tablename__ = "locations"
+    __table_args__ = (UniqueConstraint("group_id", "name"),)
+    name: Mapped[str] = mapped_column(String(120))
+    address: Mapped[str] = mapped_column(Text, default="")
+
+
+class Organization(Owned, Base):
+    """A company that owns one or more clients (connections) in a group."""
+    __tablename__ = "organizations"
+    __table_args__ = (UniqueConstraint("group_id", "name"),)
+    name: Mapped[str] = mapped_column(String(160))
+    contact: Mapped[str] = mapped_column(String(255), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class Client(Owned, Base):
+    __tablename__ = "clients"
+    __table_args__ = (UniqueConstraint("group_id", "name"),)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"))
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id", ondelete="SET NULL"))
+    name: Mapped[str] = mapped_column(String(160))
+    client_code: Mapped[str] = mapped_column(String(64), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class WireguardSite(Owned, Base):
+    __tablename__ = "wireguard_sites"
+    __table_args__ = (UniqueConstraint("group_id", "name"),)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id", ondelete="SET NULL"))
+    name: Mapped[str] = mapped_column(String(120))
+    interface_name: Mapped[str] = mapped_column(String(15), default="uplinko0")
+    endpoint: Mapped[str] = mapped_column(String(255), default="")
+    listen_port: Mapped[int | None]
+    server_public_key: Mapped[str] = mapped_column(String(44), default="")
+    tunnel_address: Mapped[str] = mapped_column(String(64), default="")
+
+
+class WireguardPeer(Owned, Base):
+    __tablename__ = "wireguard_peers"
+    site_id: Mapped[int] = mapped_column(ForeignKey("wireguard_sites.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    public_key: Mapped[str] = mapped_column(String(44), unique=True)
+    endpoint: Mapped[str] = mapped_column(String(255), default="")
+    allowed_ips: Mapped[list[Any]] = mapped_column(default=list)
+    tunnel_address: Mapped[str] = mapped_column(String(64), default="")
+    persistent_keepalive: Mapped[int | None]
+    status: Mapped[str] = mapped_column(String(10), default="UNKNOWN")
+    last_handshake: Mapped[datetime | None]
+    rx_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    tx_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    checked_at: Mapped[datetime | None]
+    evidence: Mapped[str] = mapped_column(Text, default="")
+
+
+class NetworkDevice(Owned, Base):
+    __tablename__ = "network_devices"
+    __table_args__ = (UniqueConstraint("group_id", "name"),)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id", ondelete="SET NULL"))
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("wireguard_sites.id", ondelete="SET NULL"))
+    name: Mapped[str] = mapped_column(String(120))
+    vendor: Mapped[str] = mapped_column(String(20), default="other")  # mikrotik, cisco_ios, cisco_xe, cisco_nxos, other
+    device_type: Mapped[str] = mapped_column(String(20), default="other")  # router, switch, olt, other
+    mgmt_address: Mapped[str | None] = mapped_column(String(64))
+    access_method: Mapped[str] = mapped_column(String(12), default="none")  # none, ping, api, api-ssl, ssh, snmp
+    port: Mapped[int | None]
+    polling_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    host_fingerprint: Mapped[str] = mapped_column(String(128), default="")
+    identity: Mapped[str] = mapped_column(String(160), default="")
+    model: Mapped[str] = mapped_column(String(160), default="")
+    os_version: Mapped[str] = mapped_column(String(160), default="")
+    uptime: Mapped[str] = mapped_column(String(80), default="")
+    cpu_load: Mapped[float | None] = mapped_column(Float)
+    memory_used_pct: Mapped[float | None] = mapped_column(Float)
+    neighbors: Mapped[list[Any]] = mapped_column(default=list)
+    collect_warnings: Mapped[list[Any]] = mapped_column(default=list)
+    bridges: Mapped[list[Any]] = mapped_column(default=list)
+    arp: Mapped[list[Any]] = mapped_column(default=list)
+    route_checks: Mapped[dict[str, Any]] = mapped_column(default=dict)  # LAN prefix -> {present, was_present, via}
+    status: Mapped[str] = mapped_column(String(10), default="UNKNOWN")
+    status_evidence: Mapped[str] = mapped_column(Text, default="Never checked")
+    status_checked_at: Mapped[datetime | None]
+    collected_at: Mapped[datetime | None]
+    interfaces: Mapped[list["DeviceInterface"]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+
+
+class DeviceCredential(Owned, Base):
+    __tablename__ = "device_credentials"
+    device_id: Mapped[int] = mapped_column(ForeignKey("network_devices.id", ondelete="CASCADE"), unique=True)
+    username: Mapped[str] = mapped_column(String(120), default="")
+    secret_enc: Mapped[str] = mapped_column(Text)  # password or SNMP community, Fernet-encrypted
+    privacy_enc: Mapped[str] = mapped_column(Text, default="")  # SNMPv3 encryption password, Fernet-encrypted
+
+
+class DeviceInterface(Owned, Base):
+    __tablename__ = "device_interfaces"
+    __table_args__ = (UniqueConstraint("device_id", "name"),)
+    device_id: Mapped[int] = mapped_column(ForeignKey("network_devices.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(40), default="")
+    description: Mapped[str] = mapped_column(String(255), default="")
+    mac: Mapped[str] = mapped_column(String(32), default="")
+    admin_up: Mapped[bool | None]
+    oper_up: Mapped[bool | None]
+    vlans: Mapped[list[Any]] = mapped_column(default=list)
+    counters: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    errors_added: Mapped[int] = mapped_column(BigInteger, default=0)  # since the previous reading
+    seen_at: Mapped[datetime | None]
+
+
+class Vlan(Owned, Base):
+    __tablename__ = "vlans"
+    __table_args__ = (UniqueConstraint("group_id", "device_id", "vid", postgresql_nulls_not_distinct=True),
+                      CheckConstraint("vid BETWEEN 1 AND 4094", name="vid_range"))
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="CASCADE"))
+    vid: Mapped[int]
+    name: Mapped[str] = mapped_column(String(120), default="")
+
+
+class IpAddress(Owned, Base):
+    __tablename__ = "ip_addresses"
+    __table_args__ = (UniqueConstraint("device_id", "address", "interface_name"),)
+    device_id: Mapped[int] = mapped_column(ForeignKey("network_devices.id", ondelete="CASCADE"))
+    interface_name: Mapped[str] = mapped_column(String(120), default="")
+    address: Mapped[str] = mapped_column(String(64))
+
+
+class IpPrefix(Owned, Base):
+    """Routes read from a device (static, connected and default; never the full BGP table)."""
+    __tablename__ = "ip_prefixes"
+    device_id: Mapped[int] = mapped_column(ForeignKey("network_devices.id", ondelete="CASCADE"), index=True)
+    prefix: Mapped[str] = mapped_column(String(64))
+    next_hop: Mapped[str] = mapped_column(String(160), default="")
+    protocol: Mapped[str] = mapped_column(String(20), default="")
+    active: Mapped[bool | None]
+
+
+class Lan(Owned, Base):
+    __tablename__ = "lans"
+    __table_args__ = (UniqueConstraint("group_id", "cidr"),)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id", ondelete="SET NULL"))
+    name: Mapped[str] = mapped_column(String(120), default="")
+    cidr: Mapped[str] = mapped_column(String(64))
+
+
+# ---------------------------------------------------------------- transmissions
+class Transmission(Owned, Base):
+    __tablename__ = "transmissions"
+    __table_args__ = (UniqueConstraint("client_id", "name"),)
+    client_id: Mapped[int] = mapped_column(ForeignKey("clients.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(120), default="Main")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    is_complete: Mapped[bool] = mapped_column(Boolean, default=False)
+    client: Mapped[Client] = relationship(lazy="joined")
+    paths: Mapped[list["TransmissionPath"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="TransmissionPath.kind.desc()", lazy="selectin")
+
+
+class TransmissionPath(Owned, Base):
+    __tablename__ = "transmission_paths"
+    __table_args__ = (UniqueConstraint("transmission_id", "kind"),
+                      CheckConstraint("kind IN ('primary','backup')", name="kind"))
+    transmission_id: Mapped[int] = mapped_column(ForeignKey("transmissions.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(10))
+    vlan_vid: Mapped[int | None]
+    lan_cidr: Mapped[str] = mapped_column(String(64), default="")
+    lan_probe_ip: Mapped[str] = mapped_column(String(64), default="")
+    next_hop: Mapped[str] = mapped_column(String(160), default="")
+    is_complete: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(10), default="UNVERIFIED")
+    confidence: Mapped[str] = mapped_column(String(10), default="low")  # high, medium, low
+    failed_at: Mapped[str] = mapped_column(String(300), default="")     # device and port where evidence shows the failure
+    last_healthy_at: Mapped[datetime | None]
+    status_evidence: Mapped[list[Any]] = mapped_column(default=list)
+    verification_evidence: Mapped[list[Any]] = mapped_column(default=list)
+    status_checked_at: Mapped[datetime | None]
+    hops: Mapped[list["TransmissionHop"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="TransmissionHop.position", lazy="selectin")
+    relationships: Mapped[list["PathRelationship"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="PathRelationship.position", lazy="selectin")
+
+
+class TransmissionHop(Owned, Base):
+    __tablename__ = "transmission_hops"
+    __table_args__ = (UniqueConstraint("path_id", "position"),)
+    path_id: Mapped[int] = mapped_column(ForeignKey("transmission_paths.id", ondelete="CASCADE"))
+    position: Mapped[int]
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="RESTRICT"), index=True)
+    is_unknown: Mapped[bool] = mapped_column(Boolean, default=False)
+    ingress_interface: Mapped[str] = mapped_column(String(120), default="")
+    egress_interface: Mapped[str] = mapped_column(String(120), default="")
+    device: Mapped[NetworkDevice | None] = relationship(lazy="joined")
+
+
+class PathRelationship(Owned, Base):
+    """One edge between adjacent hops. The topology engine draws these rows and nothing else."""
+    __tablename__ = "path_relationships"
+    path_id: Mapped[int] = mapped_column(ForeignKey("transmission_paths.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int]
+    from_position: Mapped[int]
+    to_position: Mapped[int]
+    relation: Mapped[str] = mapped_column(String(10), default="link")  # link, gap
+    evidence: Mapped[str] = mapped_column(Text, default="")
+
+
+# ---------------------------------------------------------------- monitoring
+class MonitoringCheck(Owned, Base):
+    __tablename__ = "monitoring_checks"
+    __table_args__ = (UniqueConstraint("target_type", "target_id", "check_type"),)
+    target_type: Mapped[str] = mapped_column(String(20))  # device, interface, peer, path
+    target_id: Mapped[int]
+    target_name: Mapped[str] = mapped_column(String(255), default="")
+    check_type: Mapped[str] = mapped_column(String(30))
+    state: Mapped[str] = mapped_column(String(10), default="UNKNOWN")
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    last_checked_at: Mapped[datetime | None]
+    last_success_at: Mapped[datetime | None]
+    last_failure_at: Mapped[datetime | None]
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class MonitoringEvent(Owned, Base):
+    __tablename__ = "monitoring_events"
+    __table_args__ = (Index("ix_monitoring_events_group_created", "group_id", "created_at"),)
+    target_type: Mapped[str] = mapped_column(String(20))
+    target_id: Mapped[int]
+    target_name: Mapped[str] = mapped_column(String(255), default="")
+    check_type: Mapped[str] = mapped_column(String(30))
+    old_state: Mapped[str] = mapped_column(String(10))
+    new_state: Mapped[str] = mapped_column(String(10))
+    is_recovery: Mapped[bool] = mapped_column(Boolean, default=False)
+    evidence: Mapped[str] = mapped_column(Text, default="")
+
+
+class StatusHistory(Owned, Base):
+    """One row per period in which a target kept the same status. Never overwritten."""
+    __tablename__ = "status_history"
+    __table_args__ = (Index("ix_status_history_target", "target_type", "target_id", "started_at"),)
+    target_type: Mapped[str] = mapped_column(String(20))
+    target_id: Mapped[int]
+    target_name: Mapped[str] = mapped_column(String(255), default="")
+    state: Mapped[str] = mapped_column(String(10))
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[datetime] = mapped_column(default=now)
+    ended_at: Mapped[datetime | None]
+
+
+class Alert(Owned, Base):
+    """One row per problem from detection to recovery. The partial unique index makes duplicates impossible."""
+    __tablename__ = "alerts"
+    __table_args__ = (
+        Index("uq_alerts_open", "target_type", "target_id", "event_type", unique=True, postgresql_where=text("recovered_at IS NULL")),
+        Index("ix_alerts_group_detected", "group_id", "detected_at"))
+    event_type: Mapped[str] = mapped_column(String(30))
+    severity: Mapped[str] = mapped_column(String(10))  # critical, major, minor
+    target_type: Mapped[str] = mapped_column(String(20))
+    target_id: Mapped[int]
+    target_name: Mapped[str] = mapped_column(String(300), default="")
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"))
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id", ondelete="SET NULL"))
+    transmission_id: Mapped[int | None] = mapped_column(ForeignKey("transmissions.id", ondelete="SET NULL"))
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="SET NULL"))
+    summary: Mapped[str] = mapped_column(String(300), default="")
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    affected: Mapped[list[Any]] = mapped_column(default=list)  # client names that use the target
+    detected_at: Mapped[datetime] = mapped_column(default=now)
+    last_seen_at: Mapped[datetime] = mapped_column(default=now)
+    checks_seen: Mapped[int] = mapped_column(Integer, default=1)
+    last_healthy_at: Mapped[datetime | None]
+    recovered_at: Mapped[datetime | None]
+    recovery_evidence: Mapped[str] = mapped_column(Text, default="")
+    acknowledged_at: Mapped[datetime | None]
+    acknowledged_by: Mapped[str] = mapped_column(String(64), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class FailoverAssessment(Owned, Base):
+    """Result of checking the backup path at the moment the primary path failed or recovered."""
+    __tablename__ = "failover_assessments"
+    transmission_id: Mapped[int] = mapped_column(ForeignKey("transmissions.id", ondelete="CASCADE"), index=True)
+    primary_state: Mapped[str] = mapped_column(String(10))
+    backup_state: Mapped[str] = mapped_column(String(10))
+    headline: Mapped[str] = mapped_column(String(300), default="")
+    action: Mapped[str] = mapped_column(Text, default="")
+    primary_evidence: Mapped[list[Any]] = mapped_column(default=list)
+    backup_evidence: Mapped[list[Any]] = mapped_column(default=list)
+    backup_checked_live: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class MonitoringConfig(Owned, Base):
+    __tablename__ = "monitoring_configs"
+    __table_args__ = (UniqueConstraint("group_id"),)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    poll_interval_seconds: Mapped[int] = mapped_column(default=60)
+    full_collect_every: Mapped[int] = mapped_column(default=15)
+    timeout_seconds: Mapped[int] = mapped_column(default=15)
+    retries: Mapped[int] = mapped_column(default=1)
+    down_after_failures: Mapped[int] = mapped_column(default=3)
+    lan_test_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    wg_handshake_max_age: Mapped[int] = mapped_column(default=180)
+
+    @property
+    def stale_after(self) -> int:
+        return max(self.poll_interval_seconds * 5, 300)
+
+
+# ---------------------------------------------------------------- client information
+class NetworkService(Owned, Base):
+    __tablename__ = "network_services"
+    __table_args__ = (UniqueConstraint("group_id", "name"),)
+    name: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(60), default="")
+    address: Mapped[str] = mapped_column(String(255), default="")
+    port: Mapped[str] = mapped_column(String(60), default="")
+    lan_id: Mapped[int | None] = mapped_column(ForeignKey("lans.id", ondelete="SET NULL"))
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="SET NULL"))
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class Note(Owned, Base):
+    __tablename__ = "notes"
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[list[Any]] = mapped_column(default=list)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"))
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="SET NULL"))
+
+
+class Document(Owned, Base):
+    """Stored in the database, so that isolation and backups cover files as well."""
+    __tablename__ = "documents"
+    filename: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, default="")
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    text_content: Mapped[str] = mapped_column(Text, default="", deferred=True)  # searchable text, if the format has any
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"))
+
+
+class Secret(Owned, Base):
+    """Encrypted store for keys and passwords. Only its name and type ever appear in lists, logs, searches or AI answers."""
+    __tablename__ = "secrets"
+    __table_args__ = (UniqueConstraint("group_id", "name"),)
+    name: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(40), default="password")
+    username: Mapped[str] = mapped_column(String(160), default="")
+    secret_enc: Mapped[str] = mapped_column(Text)
+    last_viewed_at: Mapped[datetime | None]
+
+
+class Incident(Owned, Base):
+    __tablename__ = "incidents"
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="open")       # open, investigating, resolved
+    severity: Mapped[str] = mapped_column(String(10), default="minor")     # critical, major, minor
+    occurred_at: Mapped[datetime] = mapped_column(default=now)
+    resolved_at: Mapped[datetime | None]
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"))
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="SET NULL"))
+    alert_id: Mapped[int | None] = mapped_column(ForeignKey("alerts.id", ondelete="SET NULL"))
+
+
+class IncidentUpdate(Owned, Base):
+    __tablename__ = "incident_updates"
+    incident_id: Mapped[int] = mapped_column(ForeignKey("incidents.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    author: Mapped[str] = mapped_column(String(64), default="")
+
+
+class Reminder(Owned, Base):
+    __tablename__ = "reminders"
+    __table_args__ = (Index("ix_reminders_status_due", "status", "due_at"),)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(40), default="task")
+    due_at: Mapped[datetime]
+    repeat: Mapped[str] = mapped_column(String(10), default="none")        # none, daily, weekly, monthly, yearly
+    repeat_day: Mapped[int | None]                                          # keeps the 31st through short months
+    status: Mapped[str] = mapped_column(String(10), default="pending")     # pending, due, done, cancelled
+    completed_at: Mapped[datetime | None]
+    completed_by: Mapped[str] = mapped_column(String(64), default="")
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"))
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="SET NULL"))
+    incident_id: Mapped[int | None] = mapped_column(ForeignKey("incidents.id", ondelete="SET NULL"))
+
+
+class ReminderNotification(Owned, Base):
+    __tablename__ = "reminder_notifications"
+    reminder_id: Mapped[int] = mapped_column(ForeignKey("reminders.id", ondelete="CASCADE"), index=True)
+    due_at: Mapped[datetime]
+    text: Mapped[str] = mapped_column(String(300))
+    seen_at: Mapped[datetime | None]
+    seen_by: Mapped[str] = mapped_column(String(64), default="")
+
+
+class Conversation(Owned, Base):
+    """A saved chat with the assistant. Only the person who had it can read it."""
+    __tablename__ = "conversations"
+    title: Mapped[str] = mapped_column(String(200))
+
+
+class ConversationMessage(Owned, Base):
+    __tablename__ = "conversation_messages"
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(10))
+    content: Mapped[str] = mapped_column(Text)
+    tools: Mapped[list[Any]] = mapped_column(default=list)
+
+
+class SystemSetting(Stamped, Base):
+    __tablename__ = "system_settings"
+    key: Mapped[str] = mapped_column(String(60), unique=True)
+    value: Mapped[dict[str, Any]]
+
+
+# ---------------------------------------------------------------- learning
+class VoiceSession(Owned, Base):
+    __tablename__ = "voice_sessions"
+    status: Mapped[str] = mapped_column(String(16), default="transcribed")  # transcribed, extracted, saved
+    language: Mapped[str] = mapped_column(String(10), default="")
+    language_probability: Mapped[float | None] = mapped_column(Float)
+    model: Mapped[str] = mapped_column(String(60), default="")
+    audio_path: Mapped[str | None] = mapped_column(String(255))
+
+
+class VoiceTranscription(Owned, Base):
+    __tablename__ = "voice_transcriptions"
+    session_id: Mapped[int] = mapped_column(ForeignKey("voice_sessions.id", ondelete="CASCADE"), index=True)
+    raw_text: Mapped[str] = mapped_column(Text)
+    corrected_text: Mapped[str] = mapped_column(Text, default="")
+    extraction: Mapped[dict[str, Any] | None]
+
+
+class ImportJob(Owned, Base):
+    __tablename__ = "import_jobs"
+    filename: Mapped[str] = mapped_column(String(255))
+    sheet: Mapped[str] = mapped_column(String(80), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="transmissions")  # transmissions, devices
+    status: Mapped[str] = mapped_column(String(16), default="preview")  # preview, committed, failed
+    total_rows: Mapped[int] = mapped_column(default=0)
+    valid_rows: Mapped[int] = mapped_column(default=0)
+    imported_rows: Mapped[int] = mapped_column(default=0)
+    skipped_rows: Mapped[int] = mapped_column(default=0)
+    message: Mapped[str] = mapped_column(Text, default="")
+    rows: Mapped[list[Any]] = mapped_column(default=list)
+    committed_at: Mapped[datetime | None]
+
+
+class ImportError_(Owned, Base):
+    __tablename__ = "import_errors"
+    job_id: Mapped[int] = mapped_column(ForeignKey("import_jobs.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int]
+    level: Mapped[str] = mapped_column(String(10))
+    field: Mapped[str] = mapped_column(String(60), default="")
+    message: Mapped[str] = mapped_column(Text)
+
+
+class TopologySnapshot(Owned, Base):
+    __tablename__ = "topology_snapshots"
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="CASCADE"))
+    label: Mapped[str] = mapped_column(String(160), default="")
+    graph: Mapped[dict[str, Any]]
+
+
+class AuditLog(Stamped, Base):
+    """Append-only: the application role has no UPDATE or DELETE right on this table."""
+    __tablename__ = "audit_logs"
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    username: Mapped[str] = mapped_column(String(64), default="")
+    group_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    tenant_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    action: Mapped[str] = mapped_column(String(60))
+    object_type: Mapped[str] = mapped_column(String(60), default="")
+    object_id: Mapped[int | None]
+    detail: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+__all__ = [n for n, v in list(globals().items())
+           if isinstance(v, type) and issubclass(v, Base)] + ["now", "Owned", "VERIFICATION", "STATUSES"]

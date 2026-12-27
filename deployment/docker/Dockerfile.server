@@ -1,0 +1,15 @@
+FROM python:3.12.16-slim-bookworm
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+# The copy of ping carries no file capability, so it runs with all container capabilities dropped (it uses ICMP sockets).
+RUN apt-get update && apt-get install -y --no-install-recommends iputils-ping \
+    && cp "$(command -v ping)" /usr/local/bin/ping && rm -rf /var/lib/apt/lists/*
+WORKDIR /srv
+COPY server/requirements.txt .
+RUN pip install --require-hashes -r requirements.txt
+COPY server/alembic.ini ./
+COPY server/migrations ./migrations
+COPY server/app ./app
+RUN useradd --uid 10001 --no-create-home uplinko && mkdir -p /data/whisper /data/audio && chown -R uplinko /data
+USER 10001
+ENV HOME=/tmp HF_HUB_DISABLE_TELEMETRY=1
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]

@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css" layer(base);
+
+/* Path colours follow the first two strands of the fibre colour code: blue = primary, orange = backup. */
+:root {
+  --ground: #f1f4f5; --surface: #ffffff; --sunken: #e8edef; --ink: #16202a; --muted: #566370; --line: #d3dbe0;
+  --primary: #1f6fb5; --backup: #b85c06; --live: #1a7748; --down: #b92d25; --unknown: #5f6c78; --stale: #83650f; --degraded: #a04a00;
+  --down-bg: #fbeceb; --warn-bg: #fbf3e2; --ok-bg: #e7f4ec;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --ground: #0f161c; --surface: #17212a; --sunken: #111a21; --ink: #e5ecf0; --muted: #9aa8b4; --line: #2b3945;
+  --primary: #62abea; --backup: #f0a052; --live: #56c08a; --down: #f0827a; --unknown: #9aa8b4; --stale: #d8b456; --degraded: #f2a65e;
+  --down-bg: #35201f; --warn-bg: #2f2817; --ok-bg: #16301f;
+  color-scheme: dark;
+}
+@theme inline {
+  --color-ground: var(--ground); --color-surface: var(--surface); --color-sunken: var(--sunken); --color-ink: var(--ink);
+  --color-muted: var(--muted); --color-line: var(--line); --color-primary: var(--primary); --color-backup: var(--backup);
+  --color-live: var(--live); --color-down: var(--down); --color-unknown: var(--unknown); --color-stale: var(--stale); --color-degraded: var(--degraded);
+  --color-down-bg: var(--down-bg); --color-warn-bg: var(--warn-bg); --color-ok-bg: var(--ok-bg);
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+}
+@layer base {
+  body { background: var(--ground); color: var(--ink); font-size: 14px; line-height: 1.5; }
+  h1 { font-size: 22px; font-weight: 600; line-height: 1.25; }
+  h2 { font-size: 16px; font-weight: 600; }
+  button, select, summary { cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: 0.55; }
+  :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+}
+@layer components {
+  .input { width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 6px 10px; }
+  .input:disabled { background: var(--sunken); }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+  .tbl { width: 100%; border-collapse: collapse; }
+  .tbl th { text-align: left; font-weight: 500; color: var(--muted); font-size: 13px; padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .tbl td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+  .tbl td button { margin-block: -5px; }
+  .tbl tr:last-child td { border-bottom: 0; }
+}
+.react-flow { --xy-background-color: transparent; --xy-edge-label-background-color: var(--surface); --xy-edge-label-color: var(--ink);
+  --xy-controls-button-background-color: var(--surface); --xy-controls-button-color: var(--ink); --xy-controls-button-border-color: var(--line);
+  --xy-controls-button-background-color-hover: var(--sunken); --xy-attribution-background-color: transparent; }
+.react-flow__attribution a { color: var(--muted); }
+.react-flow__handle { opacity: 0; pointer-events: none; }

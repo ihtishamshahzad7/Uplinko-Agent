@@ -1,0 +1,188 @@
+/** The server is a MOCK here (fetch is stubbed); these tests cover the interface only. */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, expect, test, vi } from "vitest";
+import { App } from "../App";
+
+const user = { id: 1, username: "eng", full_name: "", role: "engineer", permissions: ["records.read", "alerts.ack", "records.write", "assistant.use", "monitoring.manage"], is_active: true, must_change_password: false, group_ids: [1, 2], tenant_id: null as number | null, tenant: null as string | null, last_login_at: null };
+const groups = [1, 2].map((id) => ({ id, name: id === 1 ? "Fiber Zone" : "Masjid Group", description: "", authorized_networks: ["10.10.0.0/16"], requested_networks: [], tenant_id: null, tenant: null, custom: {}, clients: 1, devices: 1, transmissions: 1 }));
+const client = (id: number, name: string) => ({ id, name, client_code: "", location_id: null, group_id: 1, location: "" });
+const node = (id: string, label: string, kind = "router") => ({ id, x: 0, y: 0, data: { kind, label, status: "HEALTHY", verification: "VERIFIED" } });
+const path = (kind: string, vlan: number) => ({ id: vlan, kind, vlan, lan: "", next_hop: "", status: "HEALTHY", confidence: "high", failed_at: "", source_ref: "", last_healthy_at: null, status_evidence: [`${kind} evidence`], verification: "LEARNED", complete: true, verification_evidence: [], source: "manual", checked_at: null, last_verified_at: null, hops: [{ device: "MikroTik-1", unknown: false, ingress: "", egress: "ether1" }] });
+const topology = { scope: "client", client: "Azam Fiber", client_id: 1, missing: [], paths: [path("primary", 100), path("backup", 200)], nodes: [node("d1", "MikroTik-1"), node("gap", "Unknown hop", "unknown"), node("client", "Azam Fiber", "client")], edges: [] };
+
+const tx = (over = {}) => ({ id: 1, name: "Main", client: "Azam Fiber", client_id: 1, source: "manual", updated_at: null, notes: "", verification_state: "LEARNED", assessment: { headline: "Primary down, backup healthy", action: "Check the client's traffic.", severity: "major" },
+  paths: { primary: { status: "DOWN", failed_at: "SW-1 ether5", devices: ["R1", "SW-1"], vlan: 100 }, backup: { status: "HEALTHY", failed_at: "", devices: ["R2"], vlan: 200 } }, ...over });
+
+let routes: Record<string, unknown>, calls: { url: string; method: string; body: unknown }[], signedIn: boolean;
+beforeEach(() => {
+  localStorage.clear(); calls = []; signedIn = true;
+  routes = {
+    "/groups": groups, "/clients?": [client(1, "Azam Fiber"), client(2, "City Hospital")], "/transmissions?": [], "/locations": [], "/devices?": [],
+    "/system/status": { ai: { running: true, installed: true, model: "m" }, voice: {} }, "/imports?": [],
+    "/monitoring/overview": { devices: {}, paths: {}, tunnels: {}, records: {}, attention: [], alerts: {}, failover: {}, last_check: null },
+    "/clients/1/transmission": { client: client(1, "Azam Fiber"), transmissions: [{ transmission: tx(), topology, draft: null }] },
+    "/transmissions/1/history": { periods: [], failovers: [] }, "/organizations": [], "/reminders?": [], "/incidents?": [], "/missing-information": [], "/reminder-notifications": [], "/conversations?": [], "/alerts/count": { groups: { "1": 2 }, monitor: { running: true } },
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, o: RequestInit = {}) => {
+    const p = url.replace("/api", ""), method = o.method ?? "GET";
+    calls.push({ url: p, method, body: typeof o.body === "string" ? JSON.parse(o.body) : o.body });
+    const send = (d: unknown, status = 200) => new Response(JSON.stringify(d), { status });
+    if (p === "/auth/me") return signedIn ? send(user) : send({ detail: "Not signed in" }, 401);
+    if (p === "/auth/login") { const b = JSON.parse(o.body as string); if (b.password !== "good") return send({ detail: "Wrong username or password" }, 401); signedIn = true; return send(user); }
+    const key = Object.keys(routes).filter((k) => p.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+    const r = routes[key];
+    return r instanceof Response ? r.clone() : r === undefined ? send({ detail: "missing mock " + p }, 500) : send(r);
+  }));
+});
+const open = (at = "/") => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[at]}><App /></MemoryRouter></QueryClientProvider>);
+
+test("sign in: wrong password is explained, right one opens the overview", async () => {
+  signedIn = false; open();
+  fireEvent.change(await screen.findByLabelText("Username"), { target: { value: "eng" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "bad" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Wrong username or password");
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "good" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(await screen.findByRole("heading", { name: "Fiber Zone" })).toBeTruthy();
+});
+
+test("selecting a group loads only that group", async () => {
+  open();
+  fireEvent.change(await screen.findByLabelText(/^Network/), { target: { value: "2" } });
+  expect(await screen.findByRole("heading", { name: "Masjid Group" })).toBeTruthy();
+  await waitFor(() => expect(calls.at(-1)!.url).toContain("group_id=2"));
+});
+
+test("client search filters the list", async () => {
+  open("/clients");
+  await screen.findByText("City Hospital");
+  fireEvent.change(screen.getByLabelText("Search customers"), { target: { value: "azam" } });
+  expect(screen.queryByText("City Hospital")).toBeNull();
+  expect(screen.getByText("Azam Fiber")).toBeTruthy();
+});
+
+test("client page draws both paths, the gap and the evidence", async () => {
+  open("/clients/1");
+  expect(await screen.findByText("Unknown hop")).toBeTruthy();
+  expect(screen.getByText("primary evidence")).toBeTruthy();
+  expect(screen.getByText("backup evidence")).toBeTruthy();
+});
+
+test("import shows row errors and needs a decision before importing", async () => {
+  const job = { id: 5, filename: "a.xlsx", status: "preview", total_rows: 2, valid_rows: 1, imported_rows: 0, message: "", rows: [{ row: 2, client: "A", valid: true, complete: true }, { row: 3, client: "B", valid: false }], issues: [{ id: 1, row_number: 3, level: "error", message: "VLAN 'x' is not a number" }] };
+  open("/import");
+  await screen.findByRole("heading", { name: "Import from Excel" });
+  routes["/imports/inspect"] = { sheets: ["A", "B"], sheet: "A", headers: ["Customer", "Remark"], suggested: { Customer: "client" }, fields: [{ field: "client", label: "Client name" }, { field: "notes", label: "Notes" }], sample: [["Azam", "x"]], rows: 2 };
+  routes["/imports?"] = job; routes["/imports/5/commit"] = { ...job, status: "committed", imported_rows: 1, message: "Rows left out: 3" };
+  fireEvent.change(screen.getByLabelText("Spreadsheet"), { target: { files: [new File(["x"], "a.xlsx")] } });
+  fireEvent.change(await screen.findByLabelText("Remark"), { target: { value: "notes" } });
+  expect((screen.getByLabelText("Customer") as HTMLSelectElement).value).toBe("client");
+  fireEvent.click(screen.getByRole("button", { name: "Check rows" }));
+  expect(await screen.findByText("VLAN 'x' is not a number")).toBeTruthy();
+  const sent = calls.find((c) => c.url.startsWith("/imports?") && c.method === "POST")!.body as FormData;
+  expect(JSON.parse(sent.get("mapping") as string)).toEqual({ Customer: "client", Remark: "notes" });
+  const go = screen.getByRole("button", { name: "Import 1 rows" }) as HTMLButtonElement;
+  expect(go.disabled).toBe(true);
+  routes["/imports?"] = [];
+  fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(go);
+  expect(await screen.findByText(/Rows left out: 3/)).toBeTruthy();
+});
+
+test("voice: text becomes a form, a question is answered, nothing is saved before that", async () => {
+  const p = (device: string) => ({ hops: [{ device, ingress: "", egress: "" }], vlan: 100, lan: "", probe_ip: "", next_hop: "" });
+  const draft = { client: "Azam Fiber", client_code: "", location: "", notes: "", new_devices: [], primary: p("Mikrotek 1"), backup: p("R2") };
+  routes["/voice/extract"] = { draft, issues: [{ level: "question", field: "primary.hops.0", message: "Which device is 'Mikrotek 1'?", options: ["MikroTik-1"] }] };
+  open("/voice");
+  fireEvent.change(await screen.findByLabelText("What was said"), { target: { value: "Azam Fiber primary ..." } });
+  fireEvent.click(screen.getByRole("button", { name: "Read the path from this text" }));
+  fireEvent.click(await screen.findByRole("button", { name: "MikroTik-1" }));
+  expect((screen.getByLabelText("primary hop 1 device") as HTMLInputElement).value).toBe("MikroTik-1");
+  expect(calls.some((c) => c.url.startsWith("/transmissions?") && c.method === "POST")).toBe(false);
+});
+
+test("microphone blocked by the browser is explained", async () => {
+  open("/voice");
+  fireEvent.click(await screen.findByRole("button", { name: "Record" }));
+  expect(await screen.findByText(/only allows the microphone on an HTTPS page/)).toBeTruthy();
+});
+
+test("server errors are shown, not hidden", async () => {
+  routes["/clients?"] = new Response(JSON.stringify({ detail: "Database not available" }), { status: 503 });
+  open("/clients");
+  expect(within(await screen.findByRole("alert")).getByText("Database not available")).toBeTruthy();
+});
+
+test("viewers get no edit actions", async () => {
+  user.role = "viewer"; user.permissions = ["records.read"]; open("/clients");
+  await screen.findByText("Azam Fiber");
+  expect(screen.queryByRole("button", { name: "Add transmission" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "By voice" })).toBeNull();
+  user.role = "engineer"; user.permissions = ["records.read", "alerts.ack", "records.write", "assistant.use", "monitoring.manage"];
+});
+
+test("primary and backup page shows the result, where it failed and the next step", async () => {
+  routes["/transmissions?"] = [tx({ id: 2, client: "Good Client", assessment: { headline: "Primary and backup healthy", action: "Nothing to do.", severity: "none" } }), tx()];
+  open("/failover");
+  const rows = (await screen.findAllByRole("row")).slice(1);
+  expect(rows[0].textContent).toContain("Azam Fiber"); // the problem comes first
+  expect(rows[0].textContent).toContain("At SW-1 ether5");
+  expect(rows[0].textContent).toContain("Check the client's traffic.");
+});
+
+test("alerts can be acknowledged and the menu shows how many are new", async () => {
+  routes["/alerts?"] = [{ id: 7, event: "Primary path failed", severity: "major", target_name: "Azam Fiber (primary)", client_id: 1, summary: "Primary down, backup healthy", evidence: "a; b", affected: ["Azam Fiber"], detected_at: null, last_seen_at: null, checks_seen: 4, acknowledged_at: null }];
+  routes["/alerts/7/acknowledge"] = {};
+  open("/alerts");
+  fireEvent.click(await screen.findByRole("button", { name: "Acknowledge" }));
+  await waitFor(() => expect(calls.some((c) => c.url === "/alerts/7/acknowledge" && c.method === "POST")).toBe(true));
+  expect(await screen.findByText(/^2$/, { selector: "nav span" })).toBeTruthy();
+});
+
+test("a stopped monitor is announced on every page", async () => {
+  routes["/alerts/count"] = { groups: {}, monitor: { running: false, last_seen: null } };
+  open("/clients");
+  expect(await screen.findByText(/Monitoring is not running/)).toBeTruthy();
+});
+
+test("a client sees its workspace and no administration", async () => {
+  Object.assign(user, { role: "client", tenant_id: 5, tenant: "Fiber Zone Ltd", permissions: ["records.read", "records.write", "secrets.use"] });
+  routes["/reminder-notifications"] = [{ id: 1, group_id: 1, text: "x" }];
+  open("/accounts");
+  expect(await screen.findByLabelText(/^Fiber Zone Ltd/)).toBeTruthy();
+  const nav = screen.getByRole("navigation", { name: "Main" });
+  for (const x of ["Our account", "Secrets", "Incidents", "Notes and documents"]) expect(within(nav).getByText(x)).toBeTruthy();
+  for (const x of ["Client accounts", "Staff users", "Server health", "Backup and restore", "Ask the agent"]) expect(within(nav).queryByText(x)).toBeNull();
+  expect(calls.some((c) => c.url.startsWith("/tenants"))).toBe(false); // the page itself does not open either
+  expect(await screen.findByText("1", { selector: "nav span" })).toBeTruthy();
+  Object.assign(user, { role: "engineer", tenant_id: null, tenant: null, permissions: ["records.read", "alerts.ack", "records.write", "assistant.use", "monitoring.manage"] });
+});
+
+test("creating a client account shows the generated password once", async () => {
+  Object.assign(user, { role: "admin", permissions: ["records.read", "system.manage", "groups.manage"] });
+  routes["/tenants"] = [];
+  open("/accounts");
+  fireEvent.click(await screen.findByRole("button", { name: "Create client account" }));
+  fireEvent.change(screen.getByLabelText("Client name"), { target: { value: "Fiber Zone" } });
+  fireEvent.change(screen.getByLabelText("Username"), { target: { value: "fiberzone" } });
+  routes["/tenants"] = { id: 1, username: "fiberzone", password: "abcde-fghij" };
+  fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+  expect((await screen.findByText(/abcde-fghij/)).textContent).toContain("Username: fiberzone");
+  const body = calls.find((c) => c.url === "/tenants" && c.method === "POST")!.body as Record<string, unknown>;
+  expect(body).toMatchObject({ name: "Fiber Zone", username: "fiberzone", password: null, max_devices: 200 });
+  Object.assign(user, { role: "engineer", permissions: ["records.read", "alerts.ack", "records.write", "assistant.use", "monitoring.manage"] });
+});
+
+test("own fields are sent with a record", async () => {
+  routes["/notes?"] = []; routes["/documents?"] = [];
+  open("/notes");
+  fireEvent.click(await screen.findByRole("button", { name: "Write note" }));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Joint 7" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add a field" }));
+  fireEvent.change(screen.getByLabelText("Field 1 name"), { target: { value: "Rack" } });
+  fireEvent.change(screen.getByLabelText("Field 1 value"), { target: { value: "B4" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.find((c) => c.url.startsWith("/notes?") && c.method === "POST")?.body).toMatchObject({ title: "Joint 7", custom: { Rack: "B4" } }));
+});

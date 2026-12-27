@@ -1,0 +1,4 @@
+# Linux line endings everywhere, also when the repository is used on Windows. Shell scripts break without this.
+* text=auto eol=lf
+*.woff2 binary
+*.xlsx binary

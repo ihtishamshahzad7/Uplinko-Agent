@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Management command, installed as /usr/local/bin/uplinko-agent
+set -euo pipefail
+S=/opt/uplinko-agent/scripts
+# shellcheck source=scripts/lib.sh
+source "$S/lib.sh"
+cmd=${1:-help}; shift || true
+[[ $cmd == help ]] || { need_root; need_install; }
+case $cmd in
+  status) exec bash "$S/health-check.sh" ;;
+  start) compose up -d ;;
+  stop) compose stop ;;
+  restart) compose up -d --force-recreate api worker web ;;
+  logs) compose logs --tail 200 -f "$@" ;;
+  models) exec bash "$S/models.sh" ;;
+  backup) exec bash "$S/backup.sh" ;;
+  restore) exec bash "$S/restore.sh" "$@" ;;
+  wireguard) exec bash "$S/wireguard.sh" "$@" ;;
+  uninstall) cp -r "$S" /tmp/uplinko-uninstall.$$ && exec bash "/tmp/uplinko-uninstall.$$/uninstall.sh" "$@" ;;
+  reset-admin)
+    pw=$(openssl rand -base64 15 | tr '+/' 'xy')
+    printf '%s\n' "$pw" | compose exec -T api python -m app.cli create-admin --username "${1:-admin}"
+    echo "Temporary password: $pw" ;;
+  benchmark)
+    compose exec -T api python -m app.cli benchmark ;;
+  test-voice)
+    f=${1:?Give an audio file}
+    # shellcheck disable=SC2016
+    compose exec -T api sh -c 'cat > /tmp/audio && python -m app.cli transcribe /tmp/audio --language "$1"; rm -f /tmp/audio' _ "${2:-}" < "$f" ;;
+  *) cat <<'T'
+sudo uplinko-agent COMMAND
+  status                     health of every part
+  start | stop | restart     control the services
+  logs [api|worker|web|db|ollama]
+  models                     download the AI and speech models
+  backup                     write an encrypted backup now
+  restore FILE               replace the data with a backup
+  reset-admin [USERNAME]     new temporary administrator password
+  benchmark                  measure the AI model on this server
+  test-voice FILE [ur|hi|en] transcribe a recording and show how long it took
+  wireguard                  manage this server's own tunnel interface
+  uninstall [--delete-data]
+T
+  ;;
+esac

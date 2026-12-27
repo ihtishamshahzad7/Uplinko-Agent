@@ -1,0 +1,4 @@
+# Added only if HTTP_PORT is set: a second port that redirects to HTTPS and answers certificate renewal.
+services:
+  web:
+    ports: ["${BIND_ADDRESS:-0.0.0.0}:${HTTP_PORT}:80"]

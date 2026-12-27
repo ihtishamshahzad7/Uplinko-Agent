@@ -1,0 +1,96 @@
+# Uplinko Agent. Start it with install.sh or "sudo uplinko-agent start"; the settings come from /etc/uplinko-agent/uplinko.env
+name: uplinko-agent
+
+x-server: &server
+  image: uplinko-agent-server:1.1.0
+  env_file: ["${UPLINKO_ENV_FILE:-/etc/uplinko-agent/uplinko.env}"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: ["/tmp:size=512m"]
+  logging: &logging { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  db:
+    image: postgres:16.16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?run install.sh first}
+      POSTGRES_USER: ${DB_OWNER_USER:?}
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+      DB_APP_USER: ${DB_APP_USER:?}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?}
+    volumes: ["db:/var/lib/postgresql/data", "./deployment/docker/initdb:/docker-entrypoint-initdb.d:ro"]
+    networks: [data]                     # no route in or out except the application containers
+    security_opt: ["no-new-privileges:true"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"], interval: 10s, timeout: 5s, retries: 12 }
+    logging: *logging
+
+  migrate:
+    <<: *server
+    # Built here only. Several services building the same tag at once fail on some Docker versions.
+    build: { context: ., dockerfile: deployment/docker/Dockerfile.server }
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    networks: [data]
+    depends_on: { db: { condition: service_healthy } }
+
+  api:
+    <<: *server
+    environment: { DB_OWNER_PASSWORD: "" }   # only the migration may log in as the owner
+    restart: unless-stopped
+    volumes: ["whisper:/data/whisper", "audio:/data/audio", "/var/lib/uplinko-agent/control:/control"]
+    networks: [data, app]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 20s
+      timeout: 6s
+      retries: 5
+      start_period: 40s
+
+  worker:
+    <<: *server
+    environment: { DB_OWNER_PASSWORD: "" }   # only the migration may log in as the owner
+    command: ["python", "-m", "app.monitoring.worker"]
+    restart: unless-stopped
+    volumes: ["audio:/data/audio", "/run/uplinko-wg:/run/uplinko-wg:ro"]
+    networks: [data, app]                # device traffic leaves through the host's routes, WireGuard included
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time()-os.path.getmtime('/tmp/uplinko-worker.heartbeat') > 1200)"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 300s
+
+  web:
+    image: uplinko-agent-web:1.1.0
+    build: { context: ., dockerfile: deployment/docker/Dockerfile.web }
+    restart: unless-stopped
+    environment: { HTTPS_PORT: "${HTTPS_PORT:-443}" }
+    ports: ["${BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"]   # the only port of the whole application
+    volumes: ["${UPLINKO_CERT_DIR:-/etc/uplinko-agent/certs}:/etc/nginx/certs:ro", "/var/lib/uplinko-agent/acme:/var/www/acme:ro"]
+    networks: [app]
+    depends_on: { api: { condition: service_started } }
+    healthcheck: { test: ["CMD-SHELL", "nginx -t -q && test -s /run/nginx.pid"], interval: 30s, timeout: 6s, retries: 3 }
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  ollama:
+    image: ollama/ollama:0.40.25
+    restart: unless-stopped
+    environment: { OLLAMA_NUM_PARALLEL: "1", OLLAMA_MAX_LOADED_MODELS: "1" }
+    volumes: ["ollama:/root/.ollama"]
+    networks: [app]                      # never published to the host or the internet
+    cpus: ${AI_CPUS:-10}
+    mem_limit: ${AI_MEMORY:-14g}
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+networks:
+  data: { internal: true }
+  app: {}
+
+volumes: { db: {}, whisper: {}, audio: {}, ollama: {} }

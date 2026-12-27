@@ -1,0 +1,12 @@
+[Unit]
+Description=Uplinko Agent: read WireGuard status
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/uplinko-agent/deployment/ubuntu/wg-status.py
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/uplinko-wg
+ProtectHome=yes
+PrivateTmp=yes

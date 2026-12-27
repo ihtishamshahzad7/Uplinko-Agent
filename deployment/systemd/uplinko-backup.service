@@ -1,0 +1,7 @@
+[Unit]
+Description=Uplinko Agent: encrypted backup
+After=uplinko-agent.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /opt/uplinko-agent/scripts/backup.sh

@@ -1,0 +1,8 @@
+[Unit]
+Description=Uplinko Agent: run a backup or restore request
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/uplinko-agent/deployment/ubuntu/control.py
+TimeoutStartSec=3600
