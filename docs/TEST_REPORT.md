@@ -1,6 +1,8 @@
-# Test report, 1.3.1
+# Test report, 1.4.0
 
-Date: 2026-12-27
+Date: 2026-12-28
+
+Version 1.4.0 adds the agent; its acceptance test is in [ACCEPTANCE.md](ACCEPTANCE.md). For it, all automated tests and the upgrade of an installed 1.3.1 with data were run. GitHub itself installed 1.3.1 on a clean Ubuntu 24.04 with the official images, including backup and restore. The sections below that name 1.3.1 were not repeated.
 
 Version 1.3.1 corrects four faults. For it, all automated tests, the upgrade of an installed 1.2.0 (the code published on GitHub) with data, and the tests of the next section were run. The other installation and protocol tests below were done with 1.2.0 and not repeated. The Windows program has its own report: [CLIENT_TEST_REPORT.md](CLIENT_TEST_REPORT.md).
 
@@ -28,8 +30,8 @@ Two faults were found by these tests and corrected before the release: search wo
 
 | Suite | Result |
 |---|---|
-| Server (`pytest`, real PostgreSQL 16, real Net-SNMP, OpenSSL, Unbound and chrony, **simulated** routers and switches, **mock** AI) | 444 passed, none skipped |
-| Web pages (`vitest`, **mock** server) | 21 passed |
+| Server (`pytest`, real PostgreSQL 16, real Net-SNMP, OpenSSL, Unbound and chrony, **simulated** routers and switches, **mock** AI) | 470 passed, none skipped |
+| Web pages (`vitest`, **mock** server) | 23 passed |
 | Ruff, ShellCheck, TypeScript | no findings |
 | `npm audit`, `pip-audit` | no known vulnerabilities |
 

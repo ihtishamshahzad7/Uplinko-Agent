@@ -614,6 +614,7 @@ class Note(Owned, Base):
     title: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(Text, default="")
     tags: Mapped[list[Any]] = mapped_column(default=list)
+    private: Mapped[bool] = mapped_column(Boolean, default=False)  # only the owner; enforced by a database policy, for administrators too
     client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"))
     device_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="SET NULL"))
 
@@ -691,6 +692,40 @@ class Conversation(Owned, Base):
     """A saved chat with the assistant. Only the person who had it can read it."""
     __tablename__ = "conversations"
     title: Mapped[str] = mapped_column(String(200))
+
+
+class AgentTask(Owned, Base):
+    """One instruction to the agent, from the words to the result. Only the person who gave it can read it (database policy)."""
+    __tablename__ = "agent_tasks"
+    __table_args__ = (Index("ix_agent_tasks_status_id", "status", "id"), Index("ix_agent_tasks_owner_id_id", "owner_id", "id"))
+    instruction: Mapped[str] = mapped_column(Text)                          # never contains the passwords that were in it
+    sealed: Mapped[str] = mapped_column(Text, default="", deferred=True)    # those passwords, encrypted, until the task has put them in place
+    status: Mapped[str] = mapped_column(String(10), default="pending")      # pending, running, completed, partial, failed
+    kind: Mapped[str] = mapped_column(String(12), default="")               # question, collect, store, monitor, refuse, help
+    steps: Mapped[list[Any]] = mapped_column(default=list)                  # {text, state, detail}
+    answer: Mapped[str] = mapped_column(Text, default="")
+    result: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
+    attempts: Mapped[int] = mapped_column(default=0)
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    lease_until: Mapped[datetime | None]
+
+
+class DeviceLink(Owned, Base):
+    """A connection between two devices, or the recorded backup of a device. One that ends keeps its row, with the time."""
+    __tablename__ = "device_links"
+    __table_args__ = (Index("ix_device_links_device_id", "device_id"), Index("ix_device_links_other_id", "other_id"))
+    kind: Mapped[str] = mapped_column(String(8), default="link")            # link, backup
+    device_id: Mapped[int] = mapped_column(ForeignKey("network_devices.id", ondelete="CASCADE"))
+    interface: Mapped[str] = mapped_column(String(120), default="")
+    other_id: Mapped[int | None] = mapped_column(ForeignKey("network_devices.id", ondelete="SET NULL"))
+    other_name: Mapped[str] = mapped_column(String(300), default="")
+    other_interface: Mapped[str] = mapped_column(String(120), default="")
+    protocol: Mapped[str] = mapped_column(String(12), default="")           # lldp, cdp, mndp; empty = somebody said so
+    first_seen_at: Mapped[datetime] = mapped_column(default=now)
+    last_seen_at: Mapped[datetime] = mapped_column(default=now)
+    ended_at: Mapped[datetime | None]
 
 
 class ConversationMessage(Owned, Base):

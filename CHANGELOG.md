@@ -1,5 +1,18 @@
 # Release notes
 
+## 1.4.0 (2026-12-28)
+
+**The agent.** One place for instructions, information to store and questions, in the Windows program (1.1.0) and in the browser. Upgrading keeps all data; migration `0006` adds two tables and one column.
+
+- One instruction is carried out completely on the server: understand, compare with the stored records, store, find what is missing, read the devices that may be read, organize, report. It is a stored task with progress and result; it survives a restart of the client and of the server
+- Networks, devices, sites, connections and VLANs are created from your words. A second mention completes a record instead of making a copy; corrections keep the old value in the history
+- Logins, SNMP communities and WireGuard files in an instruction are encrypted before the text is stored or read by anything else, and go to the device or to Secrets
+- Connections between devices are records now: reported by LLDP, CDP or MNDP, or told by you. Neighbours that nobody entered are found and stored without access
+- Answers come from the records, with source and age. What is not stored is not guessed. The common instructions and questions work without the AI model; the model only helps with free text
+- A recorded backup is named in the alert: "Core-R1 does not answer. Backup: Core-R2, HEALTHY"
+- New alerts appear in the Windows program on every page. Nothing is sent to an outside service
+- Notes from the agent are private unless you say "for everyone"; the database enforces it, also for administrators of the program
+
 ## 1.3.1 (2026-12-27)
 
 Four corrections, no new features. No change to the database structure, and no stored data is changed by the upgrade.

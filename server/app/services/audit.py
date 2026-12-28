@@ -22,6 +22,8 @@ def diff(before: dict, after: dict) -> dict:
 
 
 def audit(db: Session, user: User | None, action: str, obj: Any = None, group_id: int | None = None, **detail: Any) -> None:
+    if getattr(obj, "private", False):
+        detail = {"private": True}  # colleagues can read the change history, so nothing of a private note goes into it
     gid = group_id if group_id is not None else getattr(obj, "group_id", None)
     tenant = user.tenant_id if user else None
     if tenant is None and gid is not None:

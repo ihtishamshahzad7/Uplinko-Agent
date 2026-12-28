@@ -1,6 +1,8 @@
-# Test report of the Windows program, 1.0.1 with server 1.3.1
+# Test report of the Windows program, 1.1.0 with server 1.4.0
 
-Date: 2026-12-27
+Date: 2026-12-28
+
+1.1.0 adds the agent as the first screen and the alert notices. The 23 end-to-end tests, 6 tests of the acceptance workflow and 17 page tests passed on Linux. **The 1.1.0 installer has not been built yet**; what follows about 1.0.1 is the last build that was tested on Windows.
 
 1.0.1 adds the display of warnings and of the save status. The 23 end-to-end tests, the 17 page tests and the 12 Rust tests were repeated with it and passed. The Windows package was tested in Wine with 1.0.0 only.
 
@@ -60,7 +62,7 @@ Built here for Windows with the GNU tools; GitHub builds the published version w
 
 | Suite | Result |
 |---|---|
-| Server | 444 passed (180 new in 1.3.1) |
+| Server | 470 passed |
 | Rust core, Linux | 12 passed |
 | Desktop pages: requests, keys, conflicts, sync, uploads, redaction | 17 passed |
 | Browser client | 21 passed |

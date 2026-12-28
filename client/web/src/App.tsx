@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, when, type Group, type User } from "./api";
 import { AppCtx } from "./ctx";
+import { Agent } from "./pages/Agent";
 import { Assistant } from "./pages/Assistant";
 import { ChangePassword, Login } from "./pages/Login";
 import { ClientDetail, Clients } from "./pages/Clients";
@@ -27,7 +28,7 @@ const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } ca
 
 // [address, label, permission needed]
 const NAV: [string, [string, string, string?][]][] = [
-  ["Network", [["/", "Overview"], ["/alerts", "Alerts"], ["/failover", "Primary and backup"], ["/ask", "Ask the agent", "assistant.use"], ["/topology", "Topology"], ["/monitoring", "Live monitoring"], ["/events", "Event history"]]],
+  ["Network", [["/", "Overview"], ["/alerts", "Alerts"], ["/failover", "Primary and backup"], ["/agent", "Agent"], ["/topology", "Topology"], ["/monitoring", "Live monitoring"], ["/events", "Event history"]]],
   ["Services", [["/checks", "Service checks"], ["/certificates", "Certificates"], ["/logs", "Device logs"], ["/schedule", "Collection schedule"]]],
   ["Teach", [["/voice", "By voice", "assistant.use"], ["/import", "From Excel", "records.write"]]],
   ["Inventory", [["/clients", "Customers and branches"], ["/organizations", "Organizations"], ["/devices", "Devices"], ["/mikrotik", "MikroTik"], ["/cisco", "Cisco"], ["/addressing", "LANs, VLANs, services"], ["/locations", "Locations"], ["/wireguard", "WireGuard"]]],
@@ -110,6 +111,7 @@ export function App() {
           <Routes>
             <Route path="/password" element={<ChangePassword onDone={() => nav("/")} />} />
             <Route path="/groups" element={<Groups />} />
+            {groups.isSuccess && <Route path="/agent" element={<Agent key={group?.id ?? 0} />} />}
             {role === "admin" && <Route path="/health" element={<Health />} />}
             {role === "admin" && <Route path="/backup" element={<Backup />} />}
             {role === "admin" && <Route path="/accounts" element={<Accounts />} />}

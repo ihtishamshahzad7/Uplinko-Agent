@@ -46,7 +46,7 @@ from ..models import (
     WireguardSite,
     now,
 )
-from ..services import reminders
+from ..services import links, reminders
 from ..transmission.service import find_interface, verify_group
 from ..wireguard.status import update_peers
 from . import scheduler
@@ -156,8 +156,11 @@ def apply_device_state(db: Session, dev: NetworkDevice, state: str, ev: str, pas
     ctx = {"device_id": dev.id, "location_id": dev.location_id}
     users = affected_clients(db, dev.id)
     down = {"DOWN": True, "HEALTHY": False, "DEGRADED": False}.get(state)
+    b = links.backup_text(db, dev) if down else ""
+    if b:
+        ev = f"{ev}; Recorded backup: {b}"
     sync(db, dev.group_id, "device_unavailable", "device", dev.id, dev.name, down, "critical" if users else "major",
-         f"{dev.name} does not answer", ev, affected=users, **ctx)
+         f"{dev.name} does not answer" + (f". Backup: {b}" if b else ""), ev, affected=users, **ctx)
     failed = True if blocked or state == "DEGRADED" or (state == "UNKNOWN" and tunnel == "DOWN") else False if state == "HEALTHY" else None
     sync(db, dev.group_id, "monitoring_failed", "device", dev.id, dev.name, failed, "minor", f"{dev.name} cannot be read", ev, affected=users, **ctx)
     sync(db, dev.group_id, "stale_data", "device", dev.id, dev.name, False, evidence="Checked again")

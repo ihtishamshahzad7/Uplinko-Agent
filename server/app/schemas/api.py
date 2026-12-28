@@ -414,6 +414,13 @@ class NoteIn(In):
     client_id: int | None = None
     device_id: int | None = None
     custom: Custom = {}
+    private: bool | None = None  # empty = unchanged, so that an older client cannot publish a private note by editing it
+
+    def model_dump(self, **kw):
+        d = super().model_dump(**kw)
+        if d.get("private") is None:
+            d.pop("private", None)
+        return d
 
 
 class SecretIn(In):

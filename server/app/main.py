@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -6,20 +7,33 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from .api import auth, checks, desktop, inventory, network, system, tenants, workspace
+from .api import agent, auth, checks, desktop, inventory, network, system, tenants, workspace
 from .core.config import get_settings
 from .core.redact import setup_logging
 from .database.session import get_engine
+from .services.agent import Runner
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 setup_logging()
 # Everything that waits for a model. In production a process of its own serves these paths, so that they cannot take threads from the rest.
 AI_PATHS = ("/api/assistant/ask", "/api/voice/transcribe", "/api/voice/extract", "/api/onboarding/propose")
 
 _docs = get_settings().environment != "production"
-app = FastAPI(title="Uplinko Agent API", version=VERSION, description="Network intelligence agent. Designed by DadaDevourer.",
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    runner = Runner() if get_settings().service_role in ("all", "ai") else None
+    if runner:
+        runner.start()
+    yield
+    if runner:
+        runner.close()
+
+
+app = FastAPI(title="Uplinko Agent API", version=VERSION, lifespan=lifespan, description="Network intelligence agent. Designed by DadaDevourer.",
               docs_url="/api/docs" if _docs else None, redoc_url=None, openapi_url="/api/openapi.json" if _docs else None)
-for r in (auth.router, inventory.router, network.router, system.router, tenants.router, workspace.router, checks.router, desktop.router):
+for r in (auth.router, inventory.router, network.router, system.router, tenants.router, workspace.router, checks.router, desktop.router, agent.router):
     app.include_router(r, prefix="/api")
 
 

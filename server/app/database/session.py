@@ -29,22 +29,29 @@ def _apply_scope(session: Session, _tx, connection) -> None:
     if connection.dialect.name != "postgresql":
         return
     connection.execute(
-        text("SELECT set_config('app.group_ids', :g, true), set_config('app.is_admin', :a, true), set_config('app.tenant_id', :t, true)"),
+        text("SELECT set_config('app.group_ids', :g, true), set_config('app.is_admin', :a, true), set_config('app.tenant_id', :t, true), "
+             "set_config('app.user_id', :u, true)"),
         {"g": ",".join(str(i) for i in session.info.get("group_ids", ())),
-         "a": "true" if session.info.get("is_admin") else "false", "t": str(session.info.get("tenant_id") or "")},
+         "a": "true" if session.info.get("is_admin") else "false", "t": str(session.info.get("tenant_id") or ""), "u": str(session.info.get("user_id") or "")},
     )
 
 
-def set_scope(db: Session, group_ids: list[int], is_admin: bool, tenant_id: int | None = None) -> None:
+def set_scope(db: Session, group_ids: list[int], is_admin: bool, tenant_id: int | None = None, user_id: int | None = None) -> None:
     db.commit()  # the scope is applied when the next transaction begins
     db.info["group_ids"] = list(group_ids)
     db.info["is_admin"] = is_admin
     db.info["tenant_id"] = tenant_id
+    db.info["user_id"] = user_id  # empty only for the server itself
 
 
 def get_db() -> Iterator[Session]:
     with _factory()() as db:
         yield db
+
+
+def session() -> Session:
+    """A session that sees nothing until set_scope is called."""
+    return _factory()()
 
 
 @contextmanager

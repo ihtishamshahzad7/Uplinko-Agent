@@ -155,7 +155,7 @@ test("a client sees its workspace and no administration", async () => {
   expect(await screen.findByLabelText(/^Fiber Zone Ltd/)).toBeTruthy();
   const nav = screen.getByRole("navigation", { name: "Main" });
   for (const x of ["Our account", "Secrets", "Incidents", "Notes and documents"]) expect(within(nav).getByText(x)).toBeTruthy();
-  for (const x of ["Client accounts", "Staff users", "Server health", "Backup and restore", "Ask the agent"]) expect(within(nav).queryByText(x)).toBeNull();
+  for (const x of ["Client accounts", "Staff users", "Server health", "Backup and restore"]) expect(within(nav).queryByText(x)).toBeNull();
   expect(calls.some((c) => c.url.startsWith("/tenants"))).toBe(false); // the page itself does not open either
   expect(await screen.findByText("1", { selector: "nav span" })).toBeTruthy();
   Object.assign(user, { role: "engineer", tenant_id: null, tenant: null, permissions: ["records.read", "alerts.ack", "records.write", "assistant.use", "monitoring.manage"] });
@@ -223,4 +223,28 @@ test("the interface is English only and offers no language choice", async () => 
 test("chart axis and traffic units are clean", () => {
   expect(ticks(87)).toEqual([0, 50, 100]); expect(ticks(4)).toEqual([0, 1, 2, 3, 4]); expect(ticks(0)).toEqual([0, 1]);
   expect([bits(950), bits(1_500_000), bits(2_000_000_000), bits(null)]).toEqual(["950 bit/s", "1.50 Mbit/s", "2 Gbit/s", "not known"]);
+});
+
+const task = (over = {}) => ({ id: 7, group_id: 1, group: "Fiber Zone", instruction: "Add R1, password [removed-1]", status: "completed", kind: "store", created_at: "2026-12-27T18:00:00Z", finished_at: "2026-12-27T18:00:05Z", answer: "Saved: R1, checked [[2026-12-27T18:00:00+00:00]]", steps: [{ text: "Saving", state: "done", detail: "1 saved" }], result: { sources: ["devices, read-only"] }, ...over });
+
+test("the agent works without any network, and the network it created is selected", async () => {
+  routes["/groups"] = []; routes["/agent/tasks"] = [];
+  open("/agent");
+  const box = await screen.findByLabelText("Instruction");
+  expect(screen.queryByRole("button", { name: "Attach a file" })).toBeNull();
+  fireEvent.change(box, { target: { value: "Collect my Core Network" } });
+  routes["/groups"] = groups; routes["/agent/tasks"] = task({ group_id: 2, group: "Masjid Group" });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect((screen.getByLabelText(/^Network/) as HTMLSelectElement).value).toBe("2"));
+  expect(calls.find((c) => c.method === "POST" && c.url === "/agent/tasks")!.body).toEqual({ text: "Collect my Core Network", group_id: null });
+});
+
+test("the agent shows progress, result and source, and never the number of a hidden password", async () => {
+  routes["/agent/tasks"] = [task(), task({ id: 6, status: "running", answer: "", steps: [{ text: "Reading 2 devices", state: "running", detail: "1 of 2 done" }] })];
+  open("/agent");
+  expect(await screen.findByText("Add R1, password ••••••", { selector: "li:last-child > div" })).toBeTruthy();
+  expect(screen.getByText("Reading 2 devices")).toBeTruthy();
+  expect(screen.getByText(/1 of 2 done/)).toBeTruthy();
+  expect(screen.getByText(/^Saved: R1, checked/).textContent).not.toContain("[[");
+  expect(screen.getAllByText("Source: devices, read-only")[0]).toBeTruthy();
 });

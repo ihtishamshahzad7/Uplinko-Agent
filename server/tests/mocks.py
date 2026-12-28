@@ -29,8 +29,16 @@ ROUTER = {
 }
 
 
+class Growing(list):
+    """Interface counters that go up with every reading, like on a port with traffic."""
+    def __iter__(self):
+        for p in list.__iter__(self):
+            p["rx-byte"], p["tx-byte"] = str(int(p["rx-byte"]) + 1_000_000), str(int(p["tx-byte"]) + 4_000_000)
+        return list.__iter__(self)
+
+
 class MockRouter:
-    def __init__(self, user="ro", password="pw", legacy=False, data=None):
+    def __init__(self, user="ro", password="pw", legacy=False, data=None, host="127.0.0.1", port=0):
         self.data, self.commands = data or {k: list(v) for k, v in ROUTER.items()}, []
         self.closed = False
         outer = self
@@ -88,7 +96,7 @@ class MockRouter:
                     pass
 
         socketserver.ThreadingTCPServer.allow_reuse_address = True
-        self.srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
+        self.srv = socketserver.ThreadingTCPServer((host, port), H)
         self.srv.daemon_threads = True
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()

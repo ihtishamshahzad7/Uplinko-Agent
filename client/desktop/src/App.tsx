@@ -5,6 +5,7 @@ import { api, ApiError, when, type Group, type User } from "@web/api";
 import { AppCtx } from "@web/ctx";
 import { OurAccount } from "@web/pages/Accounts";
 import { Groups, History, Locations, Organizations } from "@web/pages/Admin";
+import { Agent } from "@web/pages/Agent";
 import { Alerts } from "@web/pages/Alerts";
 import { Assistant } from "@web/pages/Assistant";
 import { Certificates, CheckDetail, Checks, Logs, Schedule } from "@web/pages/Checks";
@@ -17,6 +18,7 @@ import { Addressing, Incidents, Notes, Reminders, Secrets } from "@web/pages/Rec
 import { Voice } from "@web/pages/Voice";
 import { Wireguard } from "@web/pages/Wireguard";
 import { Button, Empty, ErrorNote, Loading, Note, Page } from "@web/ui";
+import { AlertNotice } from "./AlertNotice";
 import { disconnect, download, status } from "./bridge";
 import { ConflictDialog } from "./Conflict";
 import { Backups } from "./pages/Backups";
@@ -37,14 +39,15 @@ const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } ca
 type Tab = [string, string, string?];
 // Section, its pages, and the permission that a page needs. The first page is the section's own address.
 const NAV: [string, Tab[]][] = [
-  ["Dashboard", [["/", "Dashboard"]]],
+  ["Agent", [["/", "Agent"]]],
+  ["Dashboard", [["/dashboard", "Dashboard"]]],
   ["Network sites", [["/sites", "Sites"], ["/clients", "Customers and paths"], ["/addressing", "LANs, VLANs, services"], ["/organizations", "Organizations"], ["/add", "Add information", "records.write"], ["/import", "From Excel or CSV", "records.write"]]],
   ["Devices", [["/devices", "Devices"]]],
   ["Interfaces", [["/interfaces", "Interfaces"]]],
   ["WireGuard", [["/wireguard", "WireGuard"]]],
   ["Topology", [["/topology", "Topology"]]],
   ["Backup intelligence", [["/backup", "Backup intelligence"]]],
-  ["AI assistant", [["/ask", "Ask", "assistant.use"], ["/voice", "Teach one path", "assistant.use"], ["/teach", "Teach from text and files", "assistant.use"]]],
+  ["Teach", [["/voice", "Teach one path", "assistant.use"], ["/teach", "Teach from text and files", "assistant.use"]]],
   ["Monitoring", [["/monitoring", "Live"], ["/checks", "Service checks"], ["/certificates", "Certificates"], ["/events", "Event history"], ["/logs", "Device logs"], ["/schedule", "Schedule"]]],
   ["Alerts", [["/alerts", "Alerts"], ["/incidents", "Incidents"], ["/reminders", "Reminders"]]],
   ["Documents", [["/documents", "Documents"], ["/notes", "Notes and search"], ["/secrets", "Secrets", "secrets.use"]]],
@@ -55,7 +58,7 @@ const under = (path: string, to: string) => (to === "/" ? path === "/" : path ==
 function SyncBadge() {
   const s = useSync(), wait = useUploads().filter((i) => i.state === "waiting" || i.state === "sending").length, [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 10_000); return () => clearInterval(t); }, []);
-  const text = !s.online ? "Offline" : s.phase === "retry" ? "Synchronisation failed" : s.last ? `Synchronised ${when(s.last.toISOString())}` : "Synchronising…";
+  const text = !s.online ? "Offline" : s.phase === "idle" ? "Connected" : s.phase === "retry" ? "Synchronisation failed" : s.last ? `Synchronised ${when(s.last.toISOString())}` : "Synchronising…";
   return <button className="block w-full rounded-md px-2 py-1 text-left hover:bg-sunken" title="Synchronise now" onClick={() => { void syncNow(); resume(); }}><span className={!s.online || s.phase === "retry" ? "font-medium text-down" : "text-muted"}>{text}</span>{wait > 0 && <span className="block text-stale">{wait === 1 ? "1 upload is" : `${wait} uploads are`} waiting</span>}</button>;
 }
 
@@ -122,19 +125,21 @@ export function App() {
         </aside>
         <main className="min-w-0 overflow-y-auto px-7 py-5" key={group?.id ?? 0}>
           {!s.online && <div className="mb-4"><Note tone="error">No connection to the server{s.since && ` since ${s.since.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`}. {s.last ? `You see the data of ${s.last.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}. ` : ""}Changes cannot be saved until it is back; uploads wait.</Note></div>}
-          {s.tooOld && <div className="mb-4"><Note tone="warn">The server does not know the synchronisation that this program needs. Ask the administrator to upgrade it to 1.3.0 or newer.</Note></div>}
+          {s.tooOld && <div className="mb-4"><Note tone="warn">The server does not know the synchronisation that this program needs. Ask the administrator to upgrade it to 1.4.0 or newer.</Note></div>}
+          <AlertNotice open={(id) => { ctx.setGroup(id); nav("/alerts"); }} />
           {fileNote && <div className="mb-4"><Note tone={fileNote.ok ? "ok" : "error"}>{fileNote.text}</Note></div>}
           {here && here[1].length > 1 && <nav aria-label={here[0]} className="mb-5 flex flex-wrap gap-1 border-b border-line">{here[1].map(([to, t]) => <NavLink key={to} to={to} className={`-mb-px border-b-2 px-3 py-2 ${under(loc.pathname, to) ? "border-ink font-semibold" : "border-transparent text-muted hover:text-ink"}`}>{t}</NavLink>)}</nav>}
           <Routes>
             {route("/settings", <Settings theme={theme} setTheme={setTheme} onChange={changeServer} />)}{route("/password", <ChangePassword onDone={() => nav("/settings")} />)}{route("/groups", <Groups />)}
             {user.tenant_id !== null && route("/account", <OurAccount />)}
+            {groups.isSuccess && route("/", <Agent />)}
             {group ? [
-              route("/", <Dashboard />), route("/sites", <Locations />), route("/clients", <Clients />), route("/clients/:id", <ClientDetail />), route("/addressing", <Addressing />), route("/organizations", <Organizations />),
+              route("/dashboard", <Dashboard />), route("/sites", <Locations />), route("/clients", <Clients />), route("/clients/:id", <ClientDetail />), route("/addressing", <Addressing />), route("/organizations", <Organizations />),
               route("/add", <Onboarding />), route("/teach", <Onboarding />), route("/import", <ImportPage />), route("/devices", <Devices />), route("/devices/:id", <DeviceDetail />), route("/interfaces", <Interfaces />), route("/wireguard", <Wireguard />),
               route("/topology", <Map />), route("/backup", <Backups />), route("/ask", <Assistant />), route("/voice", <Voice />), route("/monitoring", <Monitoring />), route("/checks", <Checks />), route("/checks/:id", <CheckDetail />),
               route("/certificates", <Certificates />), route("/events", <EventsPage />), route("/logs", <Logs />), route("/schedule", <Schedule />), route("/alerts", <Alerts />), route("/incidents", <Incidents />), route("/reminders", <Reminders />),
-              route("/documents", <Documents />), route("/notes", <Notes />), route("/secrets", <Secrets />), route("/history", <History />), route("*", <Page title="Page not found"><Link className="underline" to="/">Go to the dashboard</Link></Page>),
-            ] : route("*", groups.isPending ? <Loading /> : groups.error ? <ErrorNote error={groups.error} /> : <Page title="Start here"><Empty action={can("groups.manage") && <Button kind="main" onClick={() => nav("/groups")}>Add a network</Button>}>No network is assigned to you yet.{!can("groups.manage") && " Ask the administrator."}</Empty></Page>)}
+              route("/documents", <Documents />), route("/notes", <Notes />), route("/secrets", <Secrets />), route("/history", <History />), route("*", <Page title="Page not found"><Link className="underline" to="/">Go to the agent</Link></Page>),
+            ] : route("*", groups.isPending ? <Loading /> : groups.error ? <ErrorNote error={groups.error} /> : <Page title="No network yet"><Empty action={<Button kind="main" onClick={() => nav("/")}>Go to the agent</Button>}>Tell the agent about your first device. It creates the network and the records itself.</Empty></Page>)}
           </Routes>
         </main>
       </div>

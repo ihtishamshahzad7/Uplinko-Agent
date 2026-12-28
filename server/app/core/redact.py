@@ -61,16 +61,32 @@ _SPOKEN = [re.compile(p, re.I | re.M) for p in (
     rf"(\b(?:{KEY}|snmp community|community string|pin code)\b(?:[ \t]+(?!{IS})[^\s,.;:=]+){{0,7}}?[ \t,]*(?:{IS}|=|:)[ \t]*(?=\S))(?!\[removed\][.!?\n]|\[removed\]$|(?:not|wrong|expired|required|missing|unknown|correct|incorrect|forgotten|lost|stored|safe)\b)[^.!?\n]+(?:\.(?=\S)[^.!?\n]*)*",
     rf"(\b{KEY}[ \t,]+(?=\S))(?!\[removed\]|{PLAIN}{END})(?!{IS})[^.!?\n]+",
 )]
-_FILLER = re.compile(rf"(?i)\[removed\]?|\b(?:\d|cipher|simple)\b|{FILL}")
+_FILLER = re.compile(rf"(?i)\[removed(?:-\d+)?\]?|\b(?:\d|cipher|simple)\b|{FILL}")
 _BLOCK = re.compile(r"(?ims)^(/snmp community\b.*?)(?=^/|\Z)")
 _BLOCK_NAME = re.compile(rf"(?i)(\bname=)(?!\[removed\])(?:{_QUOTED}|\S+)")
 _NAME = re.compile(rf"(?i)(?:^|[^a-z]){KEY}(?:$|[^a-z])|community")
 _HINT = re.compile(rf"(?i){KEY}|pwd|snmp|community|cipher|\bkey\b|key-string|-key|authentication|://|bearer|\$\d|gh[pousr]_|github_pat|AKIA|sk-|xox|eyJ|\d{{8}}:|PRIVATE KEY|pin code")
 
 
-def redact_count(text: str, spoken: bool = False) -> tuple[str, int]:
+# Only for text that a person types to the agent, where the values are kept (encrypted) and put in their place.
+_TYPED = [re.compile(p, re.I) for p in (
+    r"(\b(?:login|credentials?|creds|user(?:name)?|api|ssh|winbox|telnet|access|account)\b\s*(?:is|are|=|:|with|user|login)?\s*(?=[\w.@-]*[a-z])[\w.@-]+\s*/\s*)(?!\d{1,2}\b)" + _VALUE,
+    rf"(\bcommunity(?:[ \t]+(?:string|name))?[ \t]*(?:is|=|:|hai)?[ \t]*)(?!{PLAIN}{END}|(?:string|name)\b)" + _VALUE,
+    r"(\bsnmp[ \t]*(?:v?(?:1|2c?)\b)?[ \t]*(?:is|=|:)?[ \t]*)(?!v?[123]c?\b|port\b)(?:public\b|private\b|(?=\S*\d)(?=\S*[a-z])\S{4,})",
+    r"(\bauth(?:entication)?(?:[ \t]+(?:password|pass|key))?[ \t]*(?:is|=|:)?[ \t]*(?:(?:md5|sha[\d-]*)[ \t]+)(?:password[ \t]+)?)" + _VALUE,
+    r"(\bpriv(?:acy)?(?:[ \t]+(?:password|pass|key))?[ \t]*(?:is|=|:)?[ \t]*(?:(?:des|3des|aes[\d-]*)[ \t]+)(?:password[ \t]+)?)" + _VALUE,
+)]
+
+
+def take_secrets(text: str) -> tuple[str, list[str]]:
+    """Return the text with [removed-1], [removed-2] ... in place of its secrets, and the secrets themselves."""
+    kept: list[str] = []
+    return redact_count(text, keep=kept)[0], kept
+
+
+def redact_count(text: str, spoken: bool = False, keep: list[str] | None = None) -> tuple[str, int]:
     """Return the text without secrets, and how many were taken out."""
-    if not text or not _HINT.search(text):
+    if not text or keep is None and not _HINT.search(text):
         return text, 0
     n = 0
 
@@ -81,16 +97,27 @@ def redact_count(text: str, spoken: bool = False) -> tuple[str, int]:
         left = MARK[:-1] in cut or m.string[m.end():m.end() + 40].lstrip().startswith(MARK)
         if left and not _FILLER.sub("", cut.replace(MARK, " ") + " ").strip(" \t\"'.,;:()[]"):
             return m[0]  # only what an earlier pass has left
+        if keep is not None:
+            if left:
+                return m[0]
+            value = cut.strip().rstrip(",;")
+            quoted = len(value) > 1 and value[0] in "\"'" and value[-1] == value[0]
+            keep.append(value[1:-1] if quoted else value.rstrip(".") or value)
+            n += 1
+            return f"{kept}{MARK[:-1]}-{len(keep)}]" + ("" if quoted else cut.strip()[len(value.rstrip('.')):])
         n += 1
         return kept + MARK
 
-    def pem(_m) -> str:
+    def pem(m: re.Match) -> str:
         nonlocal n
         n += 1
+        if keep is not None:
+            keep.append(m[0])
+            return f"{MARK[:-1]}-{len(keep)}]"
         return "[private key removed]"
     text = _PEM.sub(pem, text)
     text = _BLOCK.sub(lambda b: _BLOCK_NAME.sub(gone, b[0]), text)
-    for r in (_SPOKEN if spoken else []) + _RULES:
+    for r in (_SPOKEN if spoken else []) + (_TYPED if keep is not None else []) + _RULES:
         text = r.sub(gone, text)
     return text, n
 

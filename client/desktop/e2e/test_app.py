@@ -187,6 +187,8 @@ def test_02_invalid_login(app):
 
 def test_03_successful_login_and_dashboard(app):
     sign_in(app)
+    app.field("Instruction")  # the agent is the first screen
+    app.nav("Dashboard")
     app.sees("Monitoring is not running on the server")  # true here: the tests start the API without the monitoring service
     app.sees("Fiber Zone Ltd")
     app.sees("Needs attention")
@@ -196,7 +198,7 @@ def test_03_successful_login_and_dashboard(app):
     t = app.text()
     assert re.search(r"Active interfaces\s+8\s+of 8 that were read", t), t
     assert "Not available" not in t
-    for n in ("Dashboard", "Network sites", "Devices", "Interfaces", "WireGuard", "Topology", "Backup intelligence", "AI assistant", "Monitoring", "Alerts", "Documents", "Settings"):
+    for n in ("Agent", "Dashboard", "Network sites", "Devices", "Interfaces", "WireGuard", "Topology", "Backup intelligence", "Teach", "Monitoring", "Alerts", "Documents", "Settings"):
         assert app.find(f"//nav[@aria-label='Main']//a[starts-with(normalize-space(.),'{n}')]")
     app.shot("dashboard")
 
@@ -229,7 +231,8 @@ def test_05_the_page_itself_has_no_network_and_no_token(app):
 def test_06_session_restoration_after_a_restart(app):
     app.close()
     app.open()
-    app.sees("Needs attention")  # no new sign-in
+    app.nav("Dashboard")  # no new sign-in
+    app.sees("Needs attention")
     app.nav("Settings")
     app.sees("In the Windows Credential Manager")
     app.click("Test connection")
@@ -324,7 +327,7 @@ def test_10_pdf_becomes_reviewed_records_with_clarification(app):
 
 def test_11_voice_workflow(app):
     (WORK / "talk.webm").write_bytes(b"\x1aE\xdf\xa3 not real audio")
-    app.nav("AI assistant", "Teach from text and files")
+    app.nav("Teach", "Teach from text and files")
     app.files("Recording", WORK / "talk.webm")
     app.until(lambda: "Gujrat site has router GRT-R1" in app.field("Your description").get_attribute("value"), "recognised text")  # SIMULATED speech model
     (WORK / "secret.webm").write_bytes(b"\x1aE\xdf\xa3 SECRET not real audio")
@@ -333,27 +336,26 @@ def test_11_voice_workflow(app):
     assert "canary" not in app.field("Your description").get_attribute("value")
 
 
-def test_12_ai_question_and_history(app):
-    app.nav("AI assistant", "Ask")
-    app.fill("Your question", "What is the primary path of Azam Fiber?")
-    app.find("//form//button[@type='submit']").click()
-    app.until(lambda: "Azam Fiber uses MikroTik-1 on its primary path." in app.text(), "answer", 40)
-    # Saving is done and confirmed by the server, not by the model.
-    app.click("New chat")
-    app.fill("Your question", "Remember that the spare router is in rack B4")
-    app.find("//form//button[@type='submit']").click()
-    app.sees("The server confirmed the note.")
+def test_12_agent_questions_and_notes(app):
+    app.nav("Agent")
+
+    def tell(words, wanted):
+        app.fill("Instruction", words)
+        app.click("Send")
+        app.sees(wanted, 40)
+    tell("What is the primary path of Azam Fiber?", "Primary path: MikroTik-1 ether1 → SW-1 ether5, VLAN 100")  # from the records, without the model
+    tell("Remember that the spare router is in rack B4", "Only you can read it in the program")
     assert [n["body"] for n in http("fiber", "GET", "/notes?group_id=1")] == ["the spare router is in rack B4"]
-    app.fill("Your question", "Remember that the password is Canary11x")
-    app.find("//form//button[@type='submit']").click()
-    app.sees("Nothing was saved. The text contains a password or key.")
-    assert len(http("fiber", "GET", "/notes?group_id=1")) == 1
-    app.shot("save-from-chat")
-    app.click("New chat")
-    app.click("Earlier chats")
+    tell("Remember that the password is Canary11x", "not what it belongs to")
+    assert "Canary11x" not in app.text() and len(http("fiber", "GET", "/notes?group_id=1")) == 1
+    tell("Where is the spare router?", "(note, ")
+    tell("Why is the sky blue?", "General knowledge of the AI model, not checked")  # SIMULATED model, which looked nothing up
+    app.shot("agent-notes")
+    app.nav("Settings")
+    app.nav("Agent")
     app.sees("What is the primary path of Azam Fiber?")
     log = (WORK / "ai.log").read_text()
-    assert "Hunter2222" not in log and "yAnz5TF" not in log  # nothing secret ever reached the model
+    assert "Hunter2222" not in log and "yAnz5TF" not in log and "Canary11x" not in log  # nothing secret ever reached the model
 
 
 def test_13_topology(app):
@@ -490,6 +492,7 @@ def test_22_a_changed_certificate_is_refused(app, server):
     app.sees(PINS.read_text()[:20])
     app.find("//label[contains(.,'I compared the fingerprint')]/input").click()
     app.click("Trust this certificate and connect")
+    app.nav("Dashboard")
     app.sees("Needs attention")  # same server address, so the session continues
 
 
@@ -499,6 +502,7 @@ def test_23_sign_out_leaves_nothing_behind(app):
     app.open()
     app.sees("Sign in with the account")
     sign_in(app, pw="Fiber-password-2")
+    app.nav("Dashboard")
     app.sees("Needs attention")
     app.click("Sign out")
     app.sees("Sign in with the account")

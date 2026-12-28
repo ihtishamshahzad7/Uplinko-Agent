@@ -3,7 +3,7 @@
  "info": {
   "title": "Uplinko Agent API",
   "description": "Network intelligence agent. Designed by DadaDevourer.",
-  "version": "1.3.1"
+  "version": "1.4.0"
  },
  "paths": {
   "/api/auth/login": {
@@ -4792,6 +4792,61 @@
          "type": "object",
          "additionalProperties": true,
          "title": "Response Alert Count Api Alerts Count Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/alerts/feed": {
+   "get": {
+    "tags": [
+     "alerts"
+    ],
+    "summary": "Alert Feed",
+    "description": "For the notices of the client: alerts of every network the user can see, open or recovered within the last hour. Row-level security limits the result.",
+    "operationId": "alert_feed_api_alerts_feed_get",
+    "parameters": [
+     {
+      "name": "uplinko_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Uplinko Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "title": "Response Alert Feed Api Alerts Feed Get"
         }
        }
       }
@@ -10166,6 +10221,225 @@
     }
    }
   },
+  "/api/agent/tasks": {
+   "post": {
+    "tags": [
+     "agent"
+    ],
+    "summary": "Give",
+    "description": "Passwords and keys are taken out and encrypted here, before the text is stored or read by anything else.",
+    "operationId": "give_api_agent_tasks_post",
+    "parameters": [
+     {
+      "name": "uplinko_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Uplinko Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InstructionIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Give Api Agent Tasks Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "agent"
+    ],
+    "summary": "Tasks",
+    "description": "The person's own instructions, the newest first.",
+    "operationId": "tasks_api_agent_tasks_get",
+    "parameters": [
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Group Id"
+      }
+     },
+     {
+      "name": "before_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 30,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "uplinko_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Uplinko Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "title": "Response Tasks Api Agent Tasks Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/agent/tasks/{tid}": {
+   "get": {
+    "tags": [
+     "agent"
+    ],
+    "summary": "Task",
+    "operationId": "task_api_agent_tasks__tid__get",
+    "parameters": [
+     {
+      "name": "tid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Tid"
+      }
+     },
+     {
+      "name": "uplinko_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Uplinko Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Task Api Agent Tasks  Tid  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/health": {
    "get": {
     "tags": [
@@ -11073,6 +11347,41 @@
     ],
     "title": "IncidentIn"
    },
+   "InstructionIn": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "maxLength": 50000,
+      "title": "Text",
+      "default": ""
+     },
+     "group_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Group Id"
+     },
+     "document_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Id"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "InstructionIn"
+   },
    "InterfaceIn": {
     "properties": {
      "name": {
@@ -11621,6 +11930,17 @@
       "type": "object",
       "title": "Custom",
       "default": {}
+     },
+     "private": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Private"
      }
     },
     "additionalProperties": false,

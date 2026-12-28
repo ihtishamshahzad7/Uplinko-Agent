@@ -13,6 +13,8 @@ export const connect = (url: string, fingerprint: string | null) => invoke<Probe
 export const disconnect = () => invoke<void>("disconnect");
 export const download = (path: string, name: string) => invoke<string | null>("download", { path, name });
 export const setPending = (count: number) => invoke<void>("pending", { count }).catch(() => undefined);
+/** Lets the program blink in the Windows task bar until the user looks at it. */
+export const attention = () => invoke<void>("attention").catch(() => undefined);
 
 /** What the rest of the program wants to know about each request. Filled in by sync.ts and Conflict.tsx. */
 export const hooks = {

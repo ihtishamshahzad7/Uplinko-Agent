@@ -210,6 +210,14 @@ fn pending(count: u32, core: State<'_, Core>) {
     core.pending.store(count, Ordering::Relaxed);
 }
 
+/// An alert arrived. The task bar button blinks until the window is opened; nothing leaves this computer.
+#[tauri::command]
+fn attention(window: tauri::WebviewWindow) {
+    if !window.is_focused().unwrap_or(false) {
+        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+    }
+}
+
 fn config_dir() -> Option<PathBuf> {
     // The same place that Tauri uses for this identifier.
     let base = if cfg!(windows) { std::env::var_os("APPDATA").map(PathBuf::from) } else {
@@ -252,7 +260,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![status, probe, connect, disconnect, api, upload, download, pending])
+        .invoke_handler(tauri::generate_handler![status, probe, connect, disconnect, api, upload, download, pending, attention])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }

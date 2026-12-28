@@ -23,16 +23,21 @@ def session_user(request: Request, db: DB, uplinko_session: Annotated[str | None
         raise HTTPException(401, "Session expired. Sign in again.")
     seen = request.headers.get("x-uplinko-seen", "")
     user.seen = int(seen) if seen.isdigit() and len(seen) < 19 else None
+    return scoped(db, user)
+
+
+def scoped(db: Session, user: User) -> User:
+    """Limits the session to what this person may see. Used for requests and for the tasks that run on somebody's behalf."""
     if user.tenant_id is None:
         user.visible_groups = {m.group_id for m in user.memberships}
-        set_scope(db, sorted(user.visible_groups), user.role.name == "admin")
+        set_scope(db, sorted(user.visible_groups), user.role.name == "admin", None, user.id)
         return user
     # Client account: first the tenant, then exactly the groups that belong to it. Memberships and roles cannot widen this.
-    set_scope(db, [], False, user.tenant_id)
+    set_scope(db, [], False, user.tenant_id, user.id)
     if not user.tenant or user.tenant.status != "active":
         raise HTTPException(401, "This account is not active. Contact the administrator.")
     user.visible_groups = set(db.scalars(select(Group.id).where(Group.tenant_id == user.tenant_id)))
-    set_scope(db, sorted(user.visible_groups), False, user.tenant_id)
+    set_scope(db, sorted(user.visible_groups), False, user.tenant_id, user.id)
     return user
 
 

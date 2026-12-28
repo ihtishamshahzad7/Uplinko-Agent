@@ -23,7 +23,7 @@ from tests import conftest as ct  # noqa: E402  sets the environment
 from tests.mocks import ROUTER, MockRouter  # noqa: E402
 
 os.environ["COOKIE_SECURE"] = "true"
-PORT, CERTS, KEEP = int(sys.argv[1]), Path(sys.argv[2]), "--keep" in sys.argv
+PORT, CERTS, KEEP, EMPTY = int(sys.argv[1]), Path(sys.argv[2]), "--keep" in sys.argv, "--empty" in sys.argv
 PW = {"root": ct.PASSWORD, "fiber": "Fiber-password-1", "masjid": "Masjid-password-1"}
 
 
@@ -97,24 +97,29 @@ def main() -> None:
     voice.transcribe = lambda data, vocabulary=None: {"text": "Meet at noon. The password is canary two two." if b"SECRET" in data else "Gujrat site has router GRT-R1", "language": "en", "probability": 1.0, "model": "SIMULATED", "duration": 2.0}
     connectors.icmp = lambda a: False
     collector.is_authorized = lambda a, nets: any(ip.ip_address(a) in ip.ip_network(n) for n in nets)
+    from app.services import agent
+    agent.is_authorized, agent.icmp = collector.is_authorized, lambda a: False
     if not KEEP:
         certificate()
-        seed(s)
+        if EMPTY:
+            admin(s)
+        else:
+            seed(s)
+    if EMPTY:
+        small_network()
     import uvicorn
 
     from app.main import app
     uvicorn.run(app, host="127.0.0.1", port=PORT, ssl_certfile=str(CERTS / "cert.pem"), ssl_keyfile=str(CERTS / "key.pem"), log_level="warning", access_log=False)
 
 
-def seed(s) -> None:
-    from fastapi.testclient import TestClient
+def admin(s) -> None:
+    """A new installation: one administrator, no network, no device."""
     from sqlalchemy import create_engine, select, text
 
     from app.auth.security import hash_password
     from app.database.session import system_session
-    from app.main import app
     from app.models import Role, User
-    from app.monitoring import worker
     with create_engine(s.owner_db_url).begin() as c:
         c.execute(text("DROP SCHEMA public CASCADE"))
         c.execute(text("CREATE SCHEMA public"))
@@ -123,6 +128,41 @@ def seed(s) -> None:
         role = db.scalar(select(Role).where(Role.name == "admin"))
         db.add(User(username="root", password_hash=hash_password(PW["root"]), role_id=role.id, must_change_password=False))
         db.commit()
+
+
+def small_network() -> None:
+    """--empty: three SIMULATED routers on addresses of their own, and the real monitoring service. The file "stop-R1" switches the first router off."""
+    import time
+
+    from app.monitoring import worker
+    from tests.mocks import Growing
+
+    def make(n, name, near):
+        d = {k: list(v) for k, v in ROUTER.items()}
+        d["/system/identity/print"] = [{"name": name}]
+        d["/interface/print"] = Growing({"name": p, "type": "ether", "running": r, "disabled": "false", "rx-byte": "1000", "tx-byte": "2000"} for p, r in (("ether1", "true"), ("ether2", "true"), ("ether5", "false")))
+        d["/interface/vlan/print"], d["/interface/bridge/vlan/print"] = [{"name": "v100", "vlan-id": "100", "interface": "ether1"}], []
+        d["/ip/address/print"] = [{"address": f"10.20.{n}.1/24", "interface": "ether1"}]
+        d["/ip/neighbor/print"] = [{"interface": a, "identity": b, "interface-name": c, "address": e, "platform": f} for a, b, c, e, f in near]
+        return MockRouter(user="monitor", password="Canary-Rtr-77x", data=d, host=f"127.0.9.{n}", port=8728)
+    routers = [make(1, "Core-R1", [("ether1", "SW-1", "ether1", "127.0.9.2", "MikroTik"), ("ether2", "OLT-Gujrat", "ge1", "10.99.0.7", "Huawei MA5800")]),
+               make(2, "SW-1", [("ether1", "Core-R1", "ether1", "127.0.9.1", "MikroTik")]), make(3, "Core-R2", [])]
+
+    def watch():
+        m = worker.Monitor()
+        while True:
+            m.step()
+            if (CERTS / "stop-R1").exists():
+                routers[0].close()
+            time.sleep(0.5)
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def seed(s) -> None:
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.monitoring import worker
+    admin(s)
 
     def client(name, pw):
         c = TestClient(app, base_url="https://localhost", headers={"X-Requested-With": "uplinko"})

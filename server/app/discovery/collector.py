@@ -24,6 +24,7 @@ from ..models import (
     now,
 )
 from ..monitoring import measure
+from ..services import links
 
 
 def config_for(db: Session, group_id: int) -> MonitoringConfig:
@@ -105,6 +106,7 @@ def store(db: Session, dev: NetworkDevice, f: Facts) -> None:
                                 "was_present": via is not None or bool(before.get(p, {}).get("was_present"))}
                             for p, via in f.route_checks.items()}
         dev.neighbors = [asdict(n) for n in f.neighbors]
+        links.from_neighbors(db, dev)
         for m in (Vlan, IpAddress, IpPrefix):
             db.execute(delete(m).where(m.device_id == dev.id, m.source == "device"))
         kept = set(db.execute(select(IpAddress.interface_name, IpAddress.address).where(IpAddress.device_id == dev.id)).all())

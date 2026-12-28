@@ -13,4 +13,4 @@ exec xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- bash -c '
   tauri-driver >"$E2E_WORK/driver.log" 2>&1 & driver=$!
   trap "kill $driver" EXIT
   sleep 1
-  "$E2E_PYTHON" -m pytest -q -x -p no:cacheprovider "$0" "$@"' "$here/test_app.py" "$@"
+  "$E2E_PYTHON" -m pytest -q -x -p no:cacheprovider "$0" "$@"' "$here/${E2E_TEST:-test_app.py}" "$@"

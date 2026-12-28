@@ -4,6 +4,8 @@ A self-hosted network intelligence agent for ISP and enterprise networks. It lea
 
 It only reads. There is no code path that changes a router or switch, or moves traffic to a backup link.
 
+**Tell the agent** what you have and what you want, in one sentence: "Add MikroTik router Core-R1 at 10.0.0.1, API user monitor password …", "Collect and organize all information about my network", "Which devices are down?". It stores, reads, watches and answers. What was tested is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+
 ## Install on Ubuntu Server 24.04
 
 Recommended: 16 vCPU, 32 GB RAM, 150 GB disk. No GPU needed.

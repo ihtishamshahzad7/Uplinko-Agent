@@ -3,10 +3,11 @@ import json
 import os
 import shutil
 import time
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 
 from ..ai_engine import ollama
 from ..alerts.engine import EVENT_TYPES
@@ -17,7 +18,7 @@ from ..core.config import get_settings
 from ..core.ratelimit import limiter
 from ..discovery.collector import config_for
 from ..integrations import librenms
-from ..models import Alert, Client, Location, MonitoringConfig, Transmission, now
+from ..models import Alert, Client, Group, Location, MonitoringConfig, Transmission, now
 from ..schemas.api import AckIn, MonitoringIn, RestoreIn, SystemIn
 from ..services.audit import audit, diff, row_dict
 from ..voice_engine import engine as voice
@@ -52,6 +53,15 @@ def alert_count(db: DB, user: Viewer) -> dict:
     """Open, unacknowledged alerts in each group the user can see."""
     q = select(Alert.group_id, func.count()).where(Alert.recovered_at.is_(None), Alert.acknowledged_at.is_(None)).group_by(Alert.group_id)
     return {"groups": {str(g): n for g, n in db.execute(q)}, "monitor": monitor_state(db)}
+
+
+@router.get("/alerts/feed", tags=["alerts"])
+def alert_feed(db: DB, user: Viewer) -> list[dict]:
+    """For the notices of the client: alerts of every network the user can see, open or recovered within the last hour. Row-level security limits the result."""
+    q = (select(Alert, Group.name).join(Group, Alert.group_id == Group.id)
+         .where(or_(Alert.recovered_at.is_(None), Alert.recovered_at > now() - timedelta(hours=1))).order_by(Alert.id.desc()).limit(200))
+    return [{"id": a.id, "group_id": a.group_id, "group": g, "severity": a.severity, "summary": a.summary, "target": a.target_name, "detected_at": a.detected_at, "recovered_at": a.recovered_at,
+             "acknowledged": a.acknowledged_at is not None} for a, g in db.execute(q)]
 
 
 @router.post("/alerts/{aid}/acknowledge", tags=["alerts"])
