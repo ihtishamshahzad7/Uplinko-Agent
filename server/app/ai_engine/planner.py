@@ -13,7 +13,7 @@ from ..transmission.drafts import norm
 from .ollama import AIError, chat
 
 Tool = Literal["create_group", "create_site", "create_organization", "save_device", "assign", "connect", "set_backup", "save_vlan", "remember", "remind",
-               "start_monitoring", "stop_monitoring", "collect", "delete", "answer", "ask"]
+               "start_monitoring", "stop_monitoring", "collect", "delete", "answer", "chat", "ask"]
 
 
 class Step(BaseModel):
@@ -58,9 +58,10 @@ Tools and their fields:
 - remind: text, when = local date and time as YYYY-MM-DDTHH:MM, repeat.
 - start_monitoring, stop_monitoring, collect: name, or empty for all.   - delete: name, category = device, group, site or note.
 - answer: the person asks a question or wants an explanation, an analysis or advice. text = the question in English.
+- chat: the person only talks: a greeting, a feeling, an opinion, a joke, general conversation. Nothing is stored or changed. text = what was said, in English.
 - ask: something needed is missing or can mean two things. text = one short question in English.
 
-Rules: Use only what the message or the context says. Never invent a name, address, port or date. A request to create, change or organize something is never "remember". If you are not sure, use ask.
+Rules: First decide what the message is: conversation (chat), a question (answer), information to keep, or work to do. "remember" is only for lasting facts, never for talk. Use only what the message or the context says. Never invent a name, address, port or date. A request to create, change or organize something is never "remember". If you are not sure, use ask.
 Now: {now}. Preferences of the person: {prefs}"""
 
 EXAMPLES = [
@@ -86,6 +87,15 @@ def propose(text: str, context: str, prefs: str, local_now, history: str = "") -
             problem = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()[:4])
             messages += [{"role": "assistant", "content": raw[:2000]}, {"role": "user", "content": f"This is not valid: {problem}. Return the corrected JSON only."}]
     raise AIError("The AI model did not return a usable plan")
+
+
+def own_words(s: str, said: str) -> bool:
+    """Whether a text of the model says what the person wrote: at least half of its words occur there. Urdu and Hindi script cannot be compared this way."""
+    if re.search(r"[\u0600-\u06FF\u0900-\u097F]", said):
+        return True
+    words = [w for w in re.findall(r"[^\W_]{3,}", s.lower()) if w not in ("the", "and", "for", "that", "this", "with")]
+    have = said.lower()
+    return not words or sum(w[:5] in have for w in words) * 2 >= len(words)
 
 
 EXACT = ("name", "code", "ip", "port", "other", "other_port", "organization", "group", "site")

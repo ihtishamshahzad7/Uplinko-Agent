@@ -1,0 +1,97 @@
+Real language model: SmolLM2-135M-Instruct (llm-smollm2 0.1.2, llama.cpp). Routers simulated.
+
+=== A. Complete installation (Docker, nginx, TLS), upgraded from the 1.5.0 on GitHub
+SERVER 1.5.1
+
+> hi -> answered, 3.3s
+  Hello! I'm here to help with any questions you have. What can I assist you with today?
+  requests: [{'model': 'SmolLM2-135M', 'for': 'text', 'seconds': 2.8, 'tokens_in': 326, 'tokens_out': 21}]
+
+> Good morning, how are you? -> answered, 1.0s
+  I'm fine. Just checking in to see how you're doing. How's your day going?
+  requests: [{'model': 'SmolLM2-135M', 'for': 'text', 'seconds': 0.5, 'tokens_in': 365, 'tokens_out': 20}]
+
+> What do you know about my network? -> answered, 0.3s
+  My network: 2 devices (1 OLT, 1 router)
+  - Status: 1 DEGRADED, 1 UNKNOWN; open alerts: 1
+  - Interfaces: 1, addresses: 1, VLANs: 5, LANs: 0, connections: 1
+  - Never read: OLT-1
+  requests: []
+
+=== B. Automated test test_real_model_talks_and_the_server_works
+> hi
+  [answered, chat] Hello! I'm glad you're here. How can I help?
+  model requests: [{"model": "real", "for": "text", "seconds": 1.8, "tokens_in": 251, "tokens_out": 14}]
+
+> Good morning, how are you?
+  [answered, chat] I'm fine. Just checking in to see how you're doing. How's your day going?
+  model requests: [{"model": "real", "for": "text", "seconds": 0.8, "tokens_in": 283, "tokens_out": 20}]
+
+> Add MikroTik router Core-R1 at 127.0.9.1, API user monitor password (password), and MikroTik switch SW-1 at 127.0.9.2, API user monitor password (password)
+  [completed, store] I created the network My network.
+Saved:
+- login Core-R1 (API, encrypted)
+- device Core-R1 (MikroTik router, 127.0.9.1)
+- login SW-1 (API, encrypted)
+- device SW-1 (MikroTik switch, 127.0.9.2)
+- Core-R1: MikroTik CCR2004 router, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 2 connections, busiest port in 5.5 Mbps / out 21.8 Mbps
+- SW-1: MikroTik CCR2004 switch, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 1 connection, busiest port in 5.5 Mbps / out 21.9 Mbps
+Monitoring is on for Core-R1, SW-1. I show an alert here when it stops answering.
+I allowed the server to contact 127.0.9.1, only this address.
+I allowed the server to contact 127.0.9.2, only this address.
+  model requests: []
+
+> What do you know about my network?
+  [answered, question] My network: 2 devices (1 router, 1 switch)
+- Status: 2 HEALTHY; open alerts: 0
+- Interfaces: 6, addresses: 2, VLANs: 1, LANs: 0, connections: 2
+- Never read: none
+  model requests: []
+
+> Create a group called KT
+  [completed, create_group] Created group KT
+- Name: KT
+- Network: My network
+  model requests: []
+
+> Collect my network information
+  [partial, collect] My network: 2 of 2 devices were read now.
+- Core-R1: MikroTik CCR2004 router, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 2 connections, busiest port in 5.5 Mbps / out 22.2 Mbps
+- SW-1: MikroTik CCR2004 switch, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 1 connection, busiest port in 5.5 Mbps / out 22.2 Mbps
+Newly found through neighbours, stored without access:
+- OLT-Gujrat (reported by Core-R1 ether2)
+Connections:
+- SW-1 ether1 ↔ Core-R1 ether1 (MNDP, last seen [[2026-12-28T10:02:05+00:00]])
+- Core-R1 ether2 ↔ OLT-Gujrat ge1 (MNDP, last seen [[2026-12-28T10:02:05+00:00]])
+Still missing:
+- OLT-Gujrat: access method and login; interfaces, addresses and traffic (never read)
+  model requests: []
+
+> What did I tell you yesterday?
+  [answered, question] What you told me yesterday:
+- [[2026-12-27T10:02:01+00:00]]: Add MikroTik router Core-R1 at 127.0.9.1, API user monitor password [removed-1], and MikroTik switch SW-1 at 127.0.9.2, API user monitor password [removed-2] (done)
+- [[2026-12-27T10:02:03+00:00]]: Create a group called KT (done)
+- [[2026-12-27T10:02:03+00:00]]: Collect my network information (partly done)
+
+What you asked or said:
+- [[2026-12-27T10:01:58+00:00]]: hi
+- [[2026-12-27T10:02:00+00:00]]: Good morning, how are you?
+- [[2026-12-27T10:02:03+00:00]]: What do you know about my network?
+  model requests: []
+
+> thanks a lot
+  [answered, chat] Thanks a lot, I'm glad of that.
+- : Good morning, how are you?
+- : What do you know about my network?
+  model requests: [{"model": "real", "for": "text", "seconds": 5.2, "tokens_in": 817, "tokens_out": 31}]
+
+
+agent_tasks as stored:
+1 answered chat group=None attempts=1 ai=1
+2 answered chat group=None attempts=1 ai=1
+3 completed store group=3 attempts=1 ai=0
+4 answered question group=3 attempts=1 ai=0
+5 completed create_group group=3 attempts=1 ai=0
+6 partial collect group=3 attempts=1 ai=0
+7 answered question group=3 attempts=1 ai=0
+8 answered chat group=3 attempts=1 ai=1

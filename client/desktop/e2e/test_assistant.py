@@ -4,6 +4,7 @@ SIMULATED: the three routers, the words that the speech model hears, the release
 Run with E2E_TEST=test_assistant.py e2e/run.sh. Writes evidence.txt and screenshots into the work folder."""
 import hashlib
 import json
+import os
 import ssl
 import sys
 import threading
@@ -79,8 +80,26 @@ def sign_in(a, user, password):
     a.field("Instruction")
 
 
-def test_a_group_from_one_instruction(app):
+def test_0_conversation(app):
+    """Without a model the reason is said. With UPLINKO_REAL_LLM (a server with the OpenAI format) a real model answers."""
     app.sees("What you can write")
+    t = tell(app, "hi", "chat-1-no-model")
+    assert t["status"] == "failed" and "is not running or cannot be reached" in t["answer"] and "For example" not in t["answer"] and t["group"] == ""
+    app.sees("The AI service on the server is not running")
+    if llm := os.environ.get("UPLINKO_REAL_LLM"):
+        http("root", "PUT", "/system/ai", {"models": [{"provider": "openai", "url": llm, "model": "SmolLM2-135M"}], "embedding": ""})
+        for n, words in enumerate(("hi", "Good morning, how are you?"), 2):
+            t = tell(app, words, f"chat-{n}-real-model")
+            note(f"Real model, request and answer: {words}", {"answer": t["answer"], "requests": t["result"]["ai"], "status": t["status"]})
+            assert t["status"] == "answered" and t["result"]["ai"][0]["tokens_out"] > 0 and "For example" not in t["answer"]
+        assert "Completed" not in app.text()
+        http("root", "PUT", "/system/ai", {"models": [], "embedding": ""})
+        time.sleep(16)  # the running server keeps the settings for 15 seconds
+    assert "(0 rows)" in sql("SELECT id, name FROM groups")   # talk creates no network
+    sql("SELECT id, status, kind, group_id, left(answer, 80) AS answer FROM agent_tasks ORDER BY id")
+
+
+def test_a_group_from_one_instruction(app):
     assert "empty and ready" in tell(app, "Create a new network called Core Network")["answer"]
     t = tell(app, A, "assistant-a-group")
     assert t["status"] == "completed" and "Created group KT" in t["answer"] and "Code: MSG009" in t["answer"]

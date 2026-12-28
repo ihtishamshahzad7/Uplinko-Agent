@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from ..auth.deps import DB, Viewer, check_group, owned
 from ..core.once import OnceRoute
@@ -24,9 +24,13 @@ class InstructionIn(In):
     spoken: bool = False                          # the words come from the speech recognition
 
 
-def shown(t: AgentTask, group: str) -> dict:
-    return {"id": t.id, "group_id": t.group_id, "group": group, "instruction": t.instruction, "status": t.status, "kind": t.kind, "steps": t.steps, "answer": t.answer, "result": t.result, "plan": t.plan, "source": t.source,
+def shown(t: AgentTask, group: str | None) -> dict:
+    return {"id": t.id, "group_id": t.group_id, "group": group or "", "instruction": t.instruction, "status": t.status, "kind": t.kind, "steps": t.steps, "answer": t.answer, "result": t.result, "plan": t.plan, "source": t.source,
             "document_id": t.document_id, "created_at": t.created_at, "started_at": t.started_at, "finished_at": t.finished_at}
+
+
+def _name(db: DB, user: Viewer, t: AgentTask) -> str:
+    return check_group(db, user, t.group_id).name if t.group_id else ""
 
 
 @router.post("/agent/tasks", status_code=201)
@@ -49,16 +53,16 @@ def give(body: InstructionIn, db: DB, user: Viewer) -> dict:
     else:
         g, note = agent.choose_group(db, user, text, body.group_id)
     t = agent.submit(db, user, g, text, secrets, note, body.document_id, body.timezone, "voice" if body.spoken else "chat")
-    return shown(t, g.name)
+    return shown(t, g.name if g else "")
 
 
 @router.get("/agent/tasks")
 def tasks(db: DB, user: Viewer, group_id: int | None = None, before_id: int | None = None, limit: Annotated[int, Field(ge=1, le=100)] = 30) -> list[dict]:
     """The person's own instructions, the newest first."""
-    q = select(AgentTask, Group.name).join(Group, AgentTask.group_id == Group.id).where(AgentTask.owner_id == user.id).order_by(AgentTask.id.desc()).limit(limit)
+    q = select(AgentTask, Group.name).outerjoin(Group, AgentTask.group_id == Group.id).where(AgentTask.owner_id == user.id).order_by(AgentTask.id.desc()).limit(limit)
     if group_id is not None:
         check_group(db, user, group_id)
-        q = q.where(AgentTask.group_id == group_id)
+        q = q.where(or_(AgentTask.group_id == group_id, AgentTask.group_id.is_(None)))
     if before_id:
         q = q.where(AgentTask.id < before_id)
     return [shown(t, g) for t, g in db.execute(q)]
@@ -69,7 +73,7 @@ def task(tid: int, db: DB, user: Viewer) -> dict:
     t = db.get(AgentTask, tid)
     if not t or t.owner_id != user.id:
         raise HTTPException(404, "Instruction not found")
-    return shown(t, check_group(db, user, t.group_id).name)
+    return shown(t, _name(db, user, t))
 
 
 @router.post("/agent/tasks/{tid}/cancel")
@@ -83,4 +87,4 @@ def cancel(tid: int, db: DB, user: Viewer) -> dict:
     elif t.status == "running":
         t.pending = {**(t.pending or {}), "stop": True}
     db.commit()
-    return shown(t, check_group(db, user, t.group_id).name)
+    return shown(t, _name(db, user, t))

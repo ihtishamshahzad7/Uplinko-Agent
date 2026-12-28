@@ -703,10 +703,11 @@ class AgentTask(Owned, Base):
     """One instruction to the agent, from the words to the result. Only the person who gave it can read it (database policy)."""
     __tablename__ = "agent_tasks"
     __table_args__ = (Index("ix_agent_tasks_status_id", "status", "id"), Index("ix_agent_tasks_owner_id_id", "owner_id", "id"))
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)  # empty: a conversation before any network exists
     instruction: Mapped[str] = mapped_column(Text)                          # never contains the passwords that were in it
     sealed: Mapped[str] = mapped_column(Text, default="", deferred=True)    # those passwords, encrypted, until the task has put them in place
-    status: Mapped[str] = mapped_column(String(10), default="pending")      # pending, running, completed, partial, failed
-    kind: Mapped[str] = mapped_column(String(12), default="")               # question, collect, store, monitor, refuse, help
+    status: Mapped[str] = mapped_column(String(10), default="pending")      # pending, running; answered = talk or a question, nothing was done; completed, partial, failed = work
+    kind: Mapped[str] = mapped_column(String(12), default="")               # chat, question, collect, store, monitor, refuse, workflow ...
     steps: Mapped[list[Any]] = mapped_column(default=list)                  # {text, state, detail}
     plan: Mapped[list[Any]] = mapped_column(default=list)                   # what the agent decided to do: {tool, args, by, state, result}
     pending: Mapped[dict[str, Any]] = mapped_column(default=dict)           # a question that is still open, and what happens after the answer

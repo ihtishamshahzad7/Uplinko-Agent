@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from ..ai_engine.planner import Step, unfounded
+from ..ai_engine.planner import Step, own_words, unfounded
 from ..models import AgentTask, DeviceGroup, Embedding, Group, Location, NetworkDevice, Note, Organization, Reminder, now
 from ..transmission.drafts import norm
 from . import intake, words
@@ -34,8 +34,8 @@ class Memory:
         return [s["id"] for t in self.recent for s in reversed((t.result or {}).get("saved") or []) if s["kind"] == kind and s.get("id")]
 
 
-def recall(db: Session, task_id: int, owner: int, gid: int) -> Memory:
-    rows = list(db.scalars(select(AgentTask).where(AgentTask.group_id == gid, AgentTask.owner_id == owner, AgentTask.id < task_id, AgentTask.finished_at > now() - timedelta(hours=12)).order_by(AgentTask.id.desc()).limit(8)))
+def recall(db: Session, task_id: int, owner: int, gid: int | None) -> Memory:
+    rows = list(db.scalars(select(AgentTask).where(or_(AgentTask.group_id == gid, AgentTask.group_id.is_(None)), AgentTask.owner_id == owner, AgentTask.id < task_id, AgentTask.finished_at > now() - timedelta(hours=12)).order_by(AgentTask.id.desc()).limit(8)))
     return Memory(rows[0].pending or {} if rows else {}, rows)
 
 
@@ -150,6 +150,11 @@ def run(job, steps: list[Step], by: str = "rules", said: str = "") -> None:
             entry["state"] = "asked"
             ask(job, f"I understood: {describe(s)}. You did not write {', '.join(bad[:4])} in exactly this way. Is it right?", {"type": "confirm", "steps": [s.model_dump(exclude_defaults=True)]}, ["Yes", "No"])
             continue
+        if by == "model":  # what the model adds of its own is left out
+            if s.description and not own_words(s.description, said):
+                s.description = entry["args"]["description"] = ""
+            if s.tool == "remember" and not own_words(s.text, said):
+                s.text = said
         before = len(job.questions), len(job.told)
         DO[s.tool](job, s, by, said)
         entry["state"] = "asked" if len(job.questions) > before[0] else "done"
@@ -452,11 +457,15 @@ def _answer(job, s: Step, by: str, said: str) -> None:
     job.told.append(job.reply(s.text or said))
 
 
+def _chat(job, s: Step, by: str, said: str) -> None:
+    job.told.append(job.talk(said))
+
+
 def _ask(job, s: Step, by: str, said: str) -> None:
     ask(job, s.text or "What exactly shall I do?", {"type": "more", "text": said})
 
 
-DO = {"create_group": _create_group, "create_site": _create_site, "create_organization": _create_organization, "assign": _assign, "remember": _remember, "remind": _remind, "delete": _delete, "answer": _answer, "ask": _ask,
+DO = {"create_group": _create_group, "create_site": _create_site, "create_organization": _create_organization, "assign": _assign, "remember": _remember, "remind": _remind, "delete": _delete, "answer": _answer, "chat": _chat, "ask": _ask,
       **dict.fromkeys(("save_device", "connect", "set_backup", "save_vlan", "start_monitoring", "stop_monitoring", "collect"), _network)}
 
 
@@ -469,6 +478,38 @@ def personal(db: Session, owner: int) -> list[Note]:
 
 def preferences(db: Session, owner: int, limit: int = 12) -> list[Note]:
     return [n for n in personal(db, owner) if n.category == "preference" or n.scope != "personal"][:limit]
+
+
+def said_before(db: Session, owner: int, q: str, local: datetime, before: int) -> str | None:
+    """What this person told, asked and had stored in a past time. The instructions belong to one person; the database shows them to nobody else."""
+    if not words.TOLD.search(q):
+        return None
+    p = words.period(q, local)
+    where = [AgentTask.owner_id == owner, AgentTask.id < before]
+    if p:
+        a, b, name = p
+        where += [AgentTask.created_at >= a.astimezone(UTC), AgentTask.created_at < b.astimezone(UTC)]
+        rows = list(db.scalars(select(AgentTask).where(*where).order_by(AgentTask.id).limit(200)))
+        kept = list(db.scalars(select(Note).where(Note.owner_id == owner, Note.created_at >= a.astimezone(UTC), Note.created_at < b.astimezone(UTC)).order_by(Note.id).limit(40)))
+    else:
+        want = {w for w in re.findall(r"\w{4,}", q.lower())} - {"what", "tell", "told", "said", "about", "that", "have", "last", "previous", "conversation", "chat", "messages", "message", "instructions", "your", "bataya", "maine", "discuss", "earlier", "with"}
+        if want:
+            return None  # a subject: the search in notes and records is better for it
+        rows, kept, name = list(reversed(list(db.scalars(select(AgentTask).where(*where).order_by(AgentTask.id.desc()).limit(10))))), [], "in our last messages"
+    if not rows and not kept:
+        return f"I have no record of anything from you {name}."
+    told = [t for t in rows if t.kind not in ("chat", "question", "help")]
+    asked = [t for t in rows if t.kind in ("question", "chat")]
+    state = {"completed": "done", "partial": "partly done", "failed": "not done", "cancelled": "stopped", "pending": "waiting", "running": "running", "answered": "answered"}
+    out = []
+    if told:
+        out.append(f"What you told me {name}:\n" + "\n".join(f"- {at(t.created_at)}: {t.instruction[:240]} ({state.get(t.status, t.status)})" for t in told[:25]) + (f"\nand {len(told) - 25} more" if len(told) > 25 else ""))
+    bodies = " ".join(norm(t.instruction) for t in told)
+    if extra := [n for n in kept if norm(n.body) not in bodies]:
+        out.append("Notes that you kept:\n" + "\n".join(f"- {n.body[:240]} ({at(n.created_at)})" for n in extra))
+    if asked:
+        out.append("What you asked or said:\n" + "\n".join(f"- {at(t.created_at)}: {t.instruction[:160]}" for t in asked[-10:]))
+    return "\n\n".join(out)
 
 
 def answer(db: Session, g: Group, owner: int, q: str) -> tuple[str, int | None] | None:

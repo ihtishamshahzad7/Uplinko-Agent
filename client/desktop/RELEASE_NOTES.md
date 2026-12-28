@@ -2,13 +2,18 @@ Uplinko Agent Client for Windows 10 and 11 (64-bit). Designed by DadaDevourer.
 
 ## Install
 
-1. Download `UplinkoAgentClient-1.2.0-x64-setup.exe` below and open it. No administrator rights are needed.
-2. This version is not signed with a purchased certificate, so Windows SmartScreen may say "Windows protected your PC". Compare the file with `SHA256SUMS.txt` (`Get-FileHash .\UplinkoAgentClient-1.2.0-x64-setup.exe` in PowerShell), then choose **More info** and **Run anyway**.
+1. Download `UplinkoAgentClient-1.2.1-x64-setup.exe` below and open it. No administrator rights are needed.
+2. This version is not signed with a purchased certificate, so Windows SmartScreen may say "Windows protected your PC". Compare the file with `SHA256SUMS.txt` (`Get-FileHash .\UplinkoAgentClient-1.2.1-x64-setup.exe` in PowerShell), then choose **More info** and **Run anyway**.
 3. Start **Uplinko Agent Client**, enter the server address, compare the certificate fingerprint and sign in.
 
-The server should run Uplinko Agent **1.5.0**. With 1.4.0 the program works, but without the new abilities of the agent. Upgrade the server first. On the server, `sudo uplinko-agent client-access` prints the address and the fingerprint.
+The server should run Uplinko Agent **1.5.1**. With 1.4.0 the program works, but without the new abilities of the agent. Upgrade the server first. On the server, `sudo uplinko-agent client-access` prints the address and the fingerprint.
 
 From this version on, updating is one click: **Settings, Program version, Update now**, or the notice at the top of every page. The program loads the installer from these releases, compares its checksum, installs it and opens again. Your server address and session stay. Uninstalling signs this computer out and changes nothing on the server.
+
+## 1.2.1
+
+- A greeting or ordinary talk is shown as conversation, not as a completed task.
+- If the AI model of the server is missing or not running, the first page says so, and what to do.
 
 ## 1.2.0
 

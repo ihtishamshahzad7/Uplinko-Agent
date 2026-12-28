@@ -1,5 +1,17 @@
 # Release notes
 
+## 1.5.1 (2026-12-28)
+
+**Corrected: the agent answered "hi" with a fixed text.** Greetings were caught by a rule that showed the same instructions each time, and the AI model was never asked. Migration `0008` lets a conversation exist without a network.
+
+- Conversation is written by the configured AI model, with your name, your preferences, the time, the state of the open network and the last messages. No fixed text is shown in its place
+- Talk, questions and work are separate. Talk creates nothing and is not called "Completed"; only confirmed work is
+- Free wording goes to the model, which first decides: conversation, question, information or work. Clear instructions are still carried out by exact rules and confirmed by the database
+- **If the AI model fails, the real reason is shown**: not running, not installed, too slow, empty answer, and what to do
+- "What did I tell you yesterday?" answers from your own messages and notes; also today, last week, on Friday
+- Every request to a model is recorded with its task: model, time, tokens or error
+- What a model adds of its own to a record is left out
+
 ## 1.5.0 (2026-12-28)
 
 **The agent acts, asks and explains.** Upgrading keeps all data; migration `0007` adds two tables and some columns, and `sudo uplinko-agent rollback` goes back. Details and what is still missing: [docs/STATUS.md](docs/STATUS.md).

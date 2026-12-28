@@ -1,4 +1,21 @@
-# Status of server 1.5.0 with Windows program 1.2.0
+# Status of server 1.5.1 with Windows program 1.2.1
+
+## Conversation (1.5.1)
+
+Until 1.5.0, "hi" was caught by a rule and answered with a fixed text; the AI model was never asked. Now:
+
+| Test | Result | How |
+|---|---|---|
+| "Hi", "Good morning, how are you?" | Written by the model, different each time, nothing created | **Real model** SmolLM2-135M through the program, [evidence](acceptance/1.5.1-real-model.txt), [picture](acceptance/1.5.1-chat.png). It is a very small model and only shows that request, answer and record are real; the quality on your server comes from Qwen3 |
+| "What do you know about my network?" | Stored devices, states, interfaces, connections | database, simulated routers |
+| "Create a group called KT" | Record, read back | database |
+| "Collect my network information" | Devices read | simulated routers |
+| "What did I tell you yesterday?" | Own messages and notes of that day; another person gets nothing | database |
+| AI service not running, model not installed, empty answer | The real reason and the command that helps | [picture](acceptance/1.5.1-no-model.png) |
+
+**Conversation needs the AI model on the server: `sudo uplinko-agent models`.** Without it the agent says so.
+
+## Status of server 1.5.0 with Windows program 1.2.0
 
 Date: 28 December 2026. This page answers the development directive "Personal, Organizational and Network Intelligence Agent". **Working** means that a test of the finished program passed. What was simulated is named.
 
@@ -66,8 +83,8 @@ In the real Windows program (built for Linux) against the real server with TLS a
 Upgrade from 1.4.0, keeps all data (migration `0007` adds two tables and some columns):
 
 ```bash
-cd ~ && git clone --branch v1.5.0 https://github.com/ihtishamshahzad7/Uplinko-Agent uplinko-1.5.0
-cd uplinko-1.5.0 && sudo bash scripts/upgrade.sh --skip-models
+cd ~ && git clone --branch v1.5.1 https://github.com/ihtishamshahzad7/Uplinko-Agent uplinko-1.5.1
+cd uplinko-1.5.1 && sudo bash scripts/upgrade.sh --skip-models
 sudo uplinko-agent models        # AI, search and speech models, about 7 GB, only what is missing
 ```
 

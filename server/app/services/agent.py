@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -41,6 +41,7 @@ from ..models import (
     Location,
     NetworkDevice,
     Note,
+    Reminder,
     Secret,
     User,
     Vlan,
@@ -77,7 +78,7 @@ class Stop(Exception):
 
 
 class Job:
-    def __init__(self, tid: int, db: Session, user: User, g: Group, secrets: list[str]):
+    def __init__(self, tid: int, db: Session, user: User, g: Group | None, secrets: list[str]):
         self.tid, self.db, self.user, self.g, self.secrets = tid, db, user, g, secrets
         self.steps: list[dict] = []
         self.saved: list[dict] = []            # {kind, name, action, id, detail}
@@ -97,6 +98,7 @@ class Job:
         self.memory = assistant.Memory()
         self.local = now()
         self.text = ""
+        self.ai_problem = ""                   # why the AI model could not help
         self.sources: set[str] = set()
         self.may = permissions(user)
 
@@ -172,6 +174,9 @@ class Job:
             s["told"] = True
         self.read, self.missing, self.lines, self.problems = [], [], [], []
 
+    def talk(self, text: str) -> str:
+        return _talk(self, text)[1]
+
     def reply(self, question: str) -> str:
         return _question(self, question, intake.read(question if question.rstrip().endswith("?") else question + "?", self.devices(), [self.g.name]))[1]
 
@@ -189,7 +194,7 @@ def _update(tid: int, **values: Any) -> None:
 
 
 # ---------------------------------------------------------------- giving an instruction
-def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tuple[Group, str]:
+def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tuple[Group | None, str]:
     """The network that an instruction belongs to. Records of different networks are never mixed, so an unknown name is not guessed."""
     visible = list(db.scalars(select(Group).order_by(Group.id)))
     if user.role.name != "admin":
@@ -197,6 +202,7 @@ def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tu
     here = next((g for g in visible if g.id == group_id), None)
     if group_id is not None and here is None:
         raise HTTPException(404, "Group not found")
+    text = words.without_greeting(text)
     name, new = intake.network_name(text, [g.name for g in visible])
     if here and name and not new and assistant.find(db, here.id, DeviceGroup, name):
         return here, ""  # a group inside the open network has this name
@@ -210,7 +216,10 @@ def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tu
     stores = bool(r.devices or r.links or r.vlans or r.lans or r.wireguard)
     if here and not (name and (new or stores)):
         return here, f"There is no network called {name}. I used {here.name}, which is open. To keep it apart, say: Create a new network called {name}." if name else ""
-    own = [g for g in visible if g.tenant_id == user.tenant_id]  # staff never land in the network of a client account by accident
+    own = [g for g in visible if g.tenant_id == user.tenant_id]
+    if here is None and not name and r.kind in ("chat", "help", "question"):
+        return (own[0] if own else None), ""  # talk and questions create nothing
+    # staff never land in the network of a client account by accident
     if not name and own and group_id is None:
         return own[0], f"No network was selected. I used {own[0].name}."
     if "groups.manage" not in permissions(user):
@@ -226,8 +235,8 @@ def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tu
     return db.get(Group, g.id), f"I created the network {g.name}."
 
 
-def submit(db: Session, user: User, g: Group, text: str, secrets: list[str], note: str, document_id: int | None, timezone: str = "UTC", source: str = "chat") -> AgentTask:
-    t = AgentTask(group_id=g.id, owner_id=user.id, source=source, timezone=timezone, instruction=text, sealed=encrypt(json.dumps(secrets)) if secrets else "", document_id=document_id,
+def submit(db: Session, user: User, g: Group | None, text: str, secrets: list[str], note: str, document_id: int | None, timezone: str = "UTC", source: str = "chat") -> AgentTask:
+    t = AgentTask(group_id=g.id if g else None, owner_id=user.id, source=source, timezone=timezone, instruction=text, sealed=encrypt(json.dumps(secrets)) if secrets else "", document_id=document_id,
                   result={"note": note} if note else {})
     db.add(t)
     db.commit()
@@ -261,13 +270,15 @@ def run(tid: int) -> None:
         _update(tid, status="failed", finished_at=now(), sealed="", answer="This instruction was interrupted three times, so it was given up. Give it again.")
         return
     job, status, answer = None, "failed", ""
+    requests: list[dict] = []
+    ollama.trace.set(requests)
     try:
         with session() as db:
             user = db.get(User, owner) if owner else None
             if not user or not user.is_active:
                 raise Stop("The account that gave this instruction is not active any more.")
             scoped(db, user)
-            job = Job(tid, db, user, check_group(db, user, gid), secrets)
+            job = Job(tid, db, user, check_group(db, user, gid) if gid else None, secrets)
             job.new_network = note.startswith("I created the network")
             job.local, job.text, job.memory = now().astimezone(assistant.zone(tz)), text, assistant.recall(db, tid, user.id, gid)
             status, answer = _carry_out(job, text, doc)
@@ -284,7 +295,7 @@ def run(tid: int) -> None:
     result: dict = {"note": note} if note else {}
     if job:
         job.done(state="done" if status != "failed" else "failed")
-        result |= {"saved": job.saved[:300], "read": job.read, "missing": job.missing[:100], "questions": job.questions, "problems": job.problems, "focus": job.focus, "sources": sorted(job.sources), "choices": job.choices}
+        result |= {"saved": job.saved[:300], "read": job.read, "missing": job.missing[:100], "questions": job.questions, "problems": job.problems, "focus": job.focus, "sources": sorted(job.sources), "choices": job.choices, "waiting": bool(job.pending), "ai": requests[-12:]}
     _update(tid, status=status, answer=redact((note + "\n" if note else "") + answer), result=json.loads(redact(json.dumps(result, default=str))), plan=job.plan if job else [], pending=json.loads(redact(json.dumps(job.pending))) if job else {}, sealed="", finished_at=now(), lease_until=None)
 
 
@@ -293,10 +304,15 @@ def _carry_out(job: Job, text: str, document_id: int | None) -> tuple[str, str]:
     job.step("Understanding the instruction")
     if document_id is not None:
         return _document(job, document_id, text)
+    if g is None:  # no network exists yet, and nothing is asked for that needs one
+        _update(job.tid, kind="chat")
+        job.done("conversation")
+        return _talk(job, text)
     steps, text, end = assistant.continued(job, text)
     if end:
         job.done("the answer to my question")
-        return "completed", end
+        return "answered", end
+    text = words.without_greeting(text)
     by = "rules"
     if steps is None:
         steps, text = assistant.by_rules(text, job.local, job.devices())
@@ -332,26 +348,32 @@ def _carry_out(job: Job, text: str, document_id: int | None) -> tuple[str, str]:
             out.append("I need to know:\n" + "\n".join(f"- {q}" for q in asked) if len(asked) > 1 or out else asked[0])
         if r:
             job.questions = [*theirs, *asked]
-        return "partial" if job.questions or status != "completed" or job.problems else "completed", "\n\n".join(x for x in out if x)
+        if not r and all(x.tool in ("answer", "chat") for x in steps):
+            return "failed" if job.ai_problem else "answered", "\n\n".join(x for x in out if x)
+        return "partial" if job.questions or status not in ("completed", "answered") or job.problems else "completed", "\n\n".join(x for x in out if x)
     return _network(job, text, r)
 
 
 def _network(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
     g = job.g
-    kinds = {"question": "a question", "collect": "collect and organize", "store": "information to store", "monitor": "monitoring", "unmonitor": "stop monitoring", "note": "something to remember",
+    kinds = {"question": "a question", "collect": "collect and organize", "store": "information to store", "monitor": "monitoring", "unmonitor": "stop monitoring", "note": "something to remember", "chat": "conversation", "help": "a question about what I can do",
              "config": "a device configuration", "rename": "rename a device"}
     if not job.told:
         _update(job.tid, kind=r.kind[:12])
     job.plan.append({"tool": r.kind, "args": {}, "by": "rules", "state": "done", "result": ""})
     job.done(f"{kinds.get(r.kind, 'a request')}, network {g.name}")
+    if r.kind == "chat":
+        return _talk(job, text)
     if r.kind == "help":
-        return "completed", HELP
+        status, answer = _talk(job, text, "The person asks what you can do. Explain it in a few sentences with two or three examples, such as: create a group, add a device with its login, collect everything about the network, why is a device down, remind me tomorrow at 9 am.")
+        return ("answered", answer) if status == "answered" else ("answered", f"{HELP}\n\n{answer}")
     if r.kind == "refuse":
-        return "completed", "I did not do this. I only read devices: I never change a configuration, restart a device or move traffic. Make the change yourself; I will notice the result at the next check."
+        return "answered", "I did not do this. I only read devices: I never change a configuration, restart a device or move traffic. Make the change yourself; I will notice the result at the next check."
     if r.kind == "delete":
         return "partial", "Nothing was deleted. Tell me exactly what: Delete the device SW-1, or: Delete the group KT. I ask once more before I delete it."
     if r.kind == "question":
-        return _question(job, text, r)
+        status, answer = _question(job, text, r)
+        return "answered" if status == "completed" else status, answer
     if r.kind == "store" and len(r.rest) and not (r.devices or r.links or r.vlans or r.lans or r.wireguard or r.unplaced or r.collect):
         return _fact(job, r)
     job.need("records.write", "change this network")
@@ -380,7 +402,10 @@ def _foreign(text: str) -> bool:
 
 def _plan(job: Job, text: str, r: intake.Read) -> tuple[list, str, intake.Read | None]:
     """Free words that the rules do not know: the AI model proposes steps. Without a model a fact is kept, and anything else is asked about."""
-    if len(text) > 1500 or "assistant.use" not in job.may or not _model_ready():
+    if len(text) > 1500:
+        return [], "rules", r
+    if problem := _no_model(job):
+        job.ai_problem = problem
         return [], "rules", r
     job.detail("the AI model is planning")
     history = "\n".join(f"Before, the person said: {t.instruction[:200]}\nYou answered: {(t.answer or '')[:300]}" for t in reversed(job.memory.recent[:3]))
@@ -389,10 +414,14 @@ def _plan(job: Job, text: str, r: intake.Read) -> tuple[list, str, intake.Read |
         with aiqueue.model.turn(job.user.id):
             p = planner.propose(text, assistant.context(job.db, job.g), "; ".join(n.body[:160] for n in assistant.preferences(job.db, job.user.id)), job.local, history)
     except (ollama.AIError, HTTPException) as e:
-        log.warning("Task %s: no plan (%s)", job.tid, getattr(e, "detail", e))
+        job.ai_problem = str(getattr(e, "detail", e))
+        log.warning("Task %s: no plan (%s)", job.tid, job.ai_problem)
         return [], "rules", r
     if not p.steps:
         return [], "rules", r
+    if len(p.steps) == 1 and p.steps[0].tool == "chat":
+        r.kind = "chat"
+        return [], "model", r
     if all(s.tool == "answer" for s in p.steps) and len(p.steps) == 1:
         question = p.steps[0].text or text
         return [], "model", intake.read(question if question.rstrip().endswith("?") else question + "?", job.devices(), [job.g.name])
@@ -400,13 +429,75 @@ def _plan(job: Job, text: str, r: intake.Read) -> tuple[list, str, intake.Read |
     return p.steps, "model", None
 
 
+def _no_model(job: Job) -> str:
+    """Why the AI model cannot help, or nothing. The words are the real state, not a general excuse."""
+    if "assistant.use" not in job.may:
+        return "your account may not use the AI model"
+    if _model_ready():
+        return ""
+    s = ollama.status()
+    if s["running"]:
+        return f"the AI model {s['model']} is not installed on the server. An administrator can install it under Settings, AI models, or with: sudo uplinko-agent models"
+    return "the AI service on the server is not running or cannot be reached. Check it with: sudo uplinko-agent status, and sudo uplinko-agent logs ollama"
+
+
+def _facts(job: Job, text: str) -> str:
+    """What the model may know in a conversation: the person, its own memory, the time, and the state of the open network. No password is in any of it."""
+    db, u = job.db, job.user
+    out = [f"Local time: {job.local:%A %d %B %Y, %H:%M}", f"The person: {u.full_name or u.username}, {u.role.name}" + (f", of {u.tenant.name}" if u.tenant else "")]
+    if mine := assistant.personal(db, u.id)[:12]:
+        out.append("What the person told about itself: " + "; ".join(redact(n.body)[:200] for n in mine))
+    if job.g is None:
+        return "\n".join([*out, "No network is stored yet."])
+    devices = list(db.scalars(select(NetworkDevice).where(NetworkDevice.group_id == job.g.id)))
+    out.append("The open network: " + (answers.summary(db, job.g, devices) if devices else f"{job.g.name}, nothing is stored in it yet"))
+    if down := [d.name for d in devices if d.status == "DOWN"]:
+        out.append(f"Down now: {', '.join(down[:10])}")
+    if not words.talk(text) and (found := _notes(db, job.g.id, text)):
+        out.append(f"Notes that may fit: {found[:800]}")
+    due = list(db.scalars(select(Reminder).where(Reminder.owner_id == u.id, Reminder.status.in_(("pending", "due")), Reminder.due_at < now() + timedelta(days=1)).order_by(Reminder.due_at).limit(5)))
+    if due:
+        out.append("Reminders until tomorrow: " + "; ".join(f"{x.title} ({x.due_at.astimezone(job.local.tzinfo):%a %H:%M})" for x in due))
+    return re.sub(r"\[\[([^\]]+)\]\]", lambda m: f"{datetime.fromisoformat(m[1]).astimezone(job.local.tzinfo):%d %b %H:%M}", "\n".join(out))
+
+
+def _talk(job: Job, text: str, what: str = "") -> tuple[str, str]:
+    """Conversation. The words come from the model or not at all: without it, the reason is said."""
+    if "assistant.use" not in job.may:
+        job.ai_problem = "your account may not use the AI model"
+    else:
+        job.step("The AI model is answering")
+        # Kind "help" is left out of the history: up to 1.5.0 it was a fixed text, and a model tends to repeat what it finds there.
+        facts = _facts(job, text)
+        history = [m for t in reversed(job.memory.recent[:4]) if t.status != "failed" and t.kind != "help" for m in ({"role": "user", "content": t.instruction}, {"role": "assistant", "content": re.sub(r"\[\[[^\]]*\]\]", "", t.answer or "")[:500]})]
+        job.db.commit()
+        try:
+            with aiqueue.model.turn(job.user.id):
+                a = chat_agent.converse(job.user.full_name or job.user.username, facts, text, history, what)
+            job.sources.add(f"AI model {a['model']}")
+            job.done()
+            return "answered", a["answer"]
+        except (ollama.AIError, HTTPException) as e:
+            job.ai_problem = str(getattr(e, "detail", e))
+            job.done(job.ai_problem, "failed")
+    hint = "" if "sudo" in job.ai_problem or "your account" in job.ai_problem else "\nOn the server: sudo uplinko-agent status shows every part, sudo uplinko-agent logs ollama shows the messages of the AI service."
+    return "failed", f"I cannot talk with you at the moment, because the AI model did not answer.\nReason: {job.ai_problem.rstrip('.')}.{hint}\nClear instructions and questions about stored records work without it."
+
+
+def _own_talk(text: str) -> bool:
+    """Words about oneself without a request, such as "I am tired today". They are conversation, unless the person says: remember."""
+    return words.category(text) == ("personal", "") and not words.REQUEST.search(text)
+
+
 def _fact(job: Job, r: intake.Read) -> tuple[str, str]:
     """Words that hold no network record. A plain statement is remembered. A request that is not understood is asked about, never kept as a note."""
     text = "\n".join(r.rest)
     statement = len(text.split()) >= 4 and not words.REQUEST.search(text) and re.search(r"\b(?:is|are|was|were|has|have|had|will|needs?|works?|lives?|uses?|runs?|comes?|goes|costs?|starts?|ends?|belongs?|hai|hain|tha|thi|ho|[a-z]{3,}ed)\b|\d", text, re.I)
+    if _own_talk(text):
+        return _talk(job, text)
     if not statement:
-        assistant.ask(job, "I am not sure what you want me to do, so I changed nothing. Say it in another way, for example:\n  Create a group called …\n  Add MikroTik router … at 10.0.0.1\n  Why is … down?\n  Remind me tomorrow at 9 am to …\nIf it is only something to keep, say: Save it as a note.",
-                      {"type": "note", "text": text}, ["Save it as a note"])
+        why = f"My rules do not know this wording, and the AI model could not help: {job.ai_problem.rstrip('.')}." if job.ai_problem else "The AI model did not find a clear meaning either."
+        assistant.ask(job, f"I am not sure what you want me to do, so I changed nothing. {why}\nSay it in another way. If it is only something to keep, say: Save it as a note.", {"type": "note", "text": text}, ["Save it as a note"])
         return "partial", job.questions[-1]
     if intake._OBJECTS.search(text) and len(text) > 25 and "assistant.use" in job.may and _model_ready():
         job.need("records.write", "change this network")
@@ -430,6 +521,10 @@ def _question(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
         d = db.get(NetworkDevice, last.result.get("focus")) if last and last.result.get("focus") else None
         if d and d.group_id == g.id:
             r.names = [d.name]
+    if before := assistant.said_before(db, job.user.id, text, job.local, job.tid):
+        job.sources.add("your own earlier messages and notes")
+        job.done("found in your own history")
+        return "completed", before
     if hit := assistant.answer(db, g, job.user.id, text) if not r.names else None:
         job.focus = hit[1]
         job.sources.add("stored records")
@@ -457,20 +552,24 @@ def _question(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
         job.done("found in notes and documents")
         return "completed", hit
     job.done("nothing that fits")
-    if "assistant.use" in job.may and _model_ready():
-        job.step("Asking the AI model, with read-only access to the records")
-        ctx = tools.Ctx(db, job.user, g.id)
-        db.commit()
-        try:
-            history = [m for t in reversed(job.memory.recent[:3]) for m in ({"role": "user", "content": t.instruction}, {"role": "assistant", "content": t.answer or ""})]
-            with aiqueue.model.turn(job.user.id):
-                a = chat_agent.ask(ctx, g, text, history, "; ".join(n.body[:200] for n in assistant.preferences(db, job.user.id)))
-            job.sources.add("AI model with stored records" if a.get("grounded") else "AI model, general knowledge")
-            job.done("answered" if a.get("grounded") else "answered without a stored record")
-            return "completed", a["answer"] if a.get("grounded") else f"I have no stored record about this. General knowledge of the AI model, not checked and not about your network:\n{a['answer']}"
-        except (ollama.AIError, HTTPException) as e:
-            job.done(str(getattr(e, "detail", e)), "failed")
-    return "completed", "I have nothing stored about this, and I do not guess. Tell me the information and I will keep it."
+    if problem := _no_model(job):
+        job.ai_problem = problem
+        return "failed", f"I have nothing stored about this, and I do not guess. To think about it I need the AI model, but {problem}."
+    job.step("Asking the AI model, with read-only access to the records")
+    ctx = tools.Ctx(db, job.user, g.id)
+    history = [m for t in reversed(job.memory.recent[:3]) for m in ({"role": "user", "content": t.instruction}, {"role": "assistant", "content": t.answer or ""})]
+    prefs = "; ".join(n.body[:200] for n in assistant.preferences(db, job.user.id))
+    db.commit()
+    try:
+        with aiqueue.model.turn(job.user.id):
+            a = chat_agent.ask(ctx, g, text, history, prefs)
+    except (ollama.AIError, HTTPException) as e:
+        job.ai_problem = str(getattr(e, "detail", e))
+        job.done(job.ai_problem, "failed")
+        return "failed", f"I have nothing stored about this, and I do not guess. The AI model could not help either. Reason: {job.ai_problem.rstrip('.')}."
+    job.sources.add("AI model with stored records" if a.get("grounded") else "AI model, general knowledge")
+    job.done("answered" if a.get("grounded") else "answered without a stored record")
+    return "completed", a["answer"] if a.get("grounded") else f"{a['answer']}\n\n(General knowledge of the AI model, not checked and not from your records.)"
 
 
 def _explain(job: Job, question: str, findings: str) -> str:
@@ -1256,7 +1355,8 @@ def _finish(job: Job, r: intake.Read, ids: list[int]) -> tuple[str, str]:
     if not out and job.new_network:
         return "completed", f"{g.name} is empty and ready. Tell me its first device, for example: Add MikroTik router Core-R1 at 10.0.0.1, and then its API login"
     if not out:
-        return "partial", "I did not find anything to store in this. " + HELP
+        assistant.ask(job, "I found nothing in this that I can store or carry out. What shall I do with it?", {"type": "more", "text": job.text})
+        return "partial", job.questions[-1]
     return "partial" if failed or job.questions or job.problems or job.missing else "completed", "\n".join(out)
 
 

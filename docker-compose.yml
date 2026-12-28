@@ -2,7 +2,7 @@
 name: uplinko-agent
 
 x-server: &server
-  image: uplinko-agent-server:1.5.0
+  image: uplinko-agent-server:1.5.1
   env_file: ["${UPLINKO_ENV_FILE:-/etc/uplinko-agent/uplinko.env}"]
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -82,7 +82,7 @@ services:
       start_period: 300s
 
   web:
-    image: uplinko-agent-web:1.5.0
+    image: uplinko-agent-web:1.5.1
     build: { context: ., dockerfile: deployment/docker/Dockerfile.web }
     restart: unless-stopped
     environment: { HTTPS_PORT: "${HTTPS_PORT:-443}" }

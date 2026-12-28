@@ -265,6 +265,14 @@ test("agent: a question of the agent is answered with one click, and a running t
   await waitFor(() => expect(calls.some((c) => c.url === "/agent/tasks/7/cancel")).toBe(true));
 }, 30_000);
 
+test("agent: a greeting is shown as conversation, not as a completed task; a missing model is said", async () => {
+  routes["/agent/tasks"] = [task({ id: 9, instruction: "hi", kind: "chat", status: "answered", answer: "Good morning! What are we working on?", group: "Fiber Zone", steps: [{ text: "The AI model is answering", state: "done", detail: "" }], result: { sources: ["AI model qwen3:8b"], ai: [{ model: "qwen3:8b", seconds: 3.2 }] } })];
+  routes["/system/status"] = { ai: { running: true, installed: false, model: "qwen3:8b" }, voice: {} }; open("/agent");
+  const li = (await screen.findByText("Good morning! What are we working on?")).closest("li")!;
+  expect(li.textContent).not.toMatch(/Completed|step/); expect(li.textContent).toContain("AI model qwen3:8b (3 s)");
+  expect(await screen.findByText(/The AI model qwen3:8b is not installed on the server/)).toBeTruthy();
+});
+
 test("agent: an attached recording becomes text, and is sent like typed words", async () => {
   routes["/agent/tasks"] = []; routes["/voice/transcribe"] = { text: "Create a group called KT", session_id: null }; open("/agent");
   fireEvent.change(await screen.findByLabelText("File for the agent"), { target: { files: [new File(["x"], "note.m4a", { type: "" })] } });

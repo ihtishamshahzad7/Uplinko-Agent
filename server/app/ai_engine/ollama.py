@@ -3,6 +3,7 @@
 Two kinds of services are supported, so that a model can be changed without changing the program: Ollama, and everything that speaks the
 OpenAI format (llama.cpp, vLLM, LM Studio, or a service on the internet). A service outside this network gets only general questions that
 contain nothing from the records, and only if an administrator allowed it. Passwords are taken out before any of them."""
+import contextvars
 import ipaddress
 import json
 import logging
@@ -19,6 +20,17 @@ log = logging.getLogger("uplinko.ai")
 
 class AIError(Exception):
     pass
+
+
+# Every request to a model during one task: which model, how long, how many tokens, or why it failed. The task keeps this list as proof.
+trace: contextvars.ContextVar[list | None] = contextvars.ContextVar("ai_trace", default=None)
+
+
+def _note(m: dict, start: float, what: str, usage: dict | None = None, error: str = "") -> None:
+    entry = {"model": m["model"], "for": what, "seconds": round(time.monotonic() - start, 1), **(usage or {}), **({"error": error} if error else {})}
+    log.info("AI request: %s", entry)
+    if (t := trace.get()) is not None:
+        t.append(entry)
 
 
 def is_local(url: str) -> bool:
@@ -68,9 +80,13 @@ def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | N
     for m in config()["models"]:
         if (m["external"] or not is_local(m["url"])) and not public:
             continue
+        start, what = time.monotonic(), "plan" if schema else "tools" if tools else "text"
         try:
-            return {**one(m, clean, tools, schema), "model": m["model"]}
+            a = one(m, clean, tools, schema)
+            _note(m, start, what, a.pop("usage", None))
+            return {**a, "model": m["model"]}
         except AIError as e:
+            _note(m, start, what, error=str(e))
             log.warning("AI model %s: %s", m["model"], e)
             problem = problem or e
     raise problem or AIError("No AI model on this server is set up")
@@ -85,9 +101,9 @@ def _post(m: dict, path: str, body: dict, headers: dict | None = None) -> dict:
     try:
         r = httpx.post(m["url"].rstrip("/") + path, json=body, headers=headers, timeout=httpx.Timeout(s.ollama_timeout, connect=5))
     except httpx.TimeoutException as e:
-        raise AIError("The AI model took too long to answer") from e
+        raise AIError(f"The AI model {m['model']} did not answer within {s.ollama_timeout} seconds") from e
     except httpx.HTTPError as e:
-        raise AIError("The AI service is not running") from e
+        raise AIError(f"The AI service at {urlsplit(m['url']).netloc} is not running or cannot be reached") from e
     if r.status_code == 404:
         raise AIError(f"The AI model {m['model']} is not installed. Run: sudo uplinko-agent models")
     if r.status_code == 429:
@@ -111,7 +127,8 @@ def _ollama(m: dict, messages: list[dict], tools, schema) -> dict:
     if schema:
         body["format"] = schema
     try:
-        return _post(m, "/api/chat", body)["message"]
+        r = _post(m, "/api/chat", body)
+        return {**r["message"], "usage": {"tokens_in": r.get("prompt_eval_count"), "tokens_out": r.get("eval_count")}}
     except KeyError as e:
         raise AIError("The AI service returned an unreadable answer") from e
 
@@ -139,9 +156,10 @@ def _openai(m: dict, messages: list[dict], tools, schema) -> dict:
         headers["Authorization"] = f"Bearer {decrypt(m['key_enc'])}"
     base = m["url"].rstrip("/")
     try:
-        msg = _post(m, "/chat/completions" if base.endswith("/v1") else "/v1/chat/completions", body, headers)["choices"][0]["message"]
+        r = _post(m, "/chat/completions" if base.endswith("/v1") else "/v1/chat/completions", body, headers)
+        msg, u = r["choices"][0]["message"], r.get("usage") or {}
         calls = [{"function": {"name": c["function"]["name"], "arguments": json.loads(c["function"]["arguments"] or "{}")}} for c in msg.get("tool_calls") or []]
-        return {"role": "assistant", "content": msg.get("content") or "", **({"tool_calls": calls} if calls else {})}
+        return {"role": "assistant", "content": msg.get("content") or "", **({"tool_calls": calls} if calls else {}), "usage": {"tokens_in": u.get("prompt_tokens"), "tokens_out": u.get("completion_tokens")}}
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
         raise AIError("The AI service returned an unreadable answer") from e
 

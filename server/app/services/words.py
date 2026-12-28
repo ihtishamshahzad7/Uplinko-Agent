@@ -231,3 +231,50 @@ def category(text: str) -> tuple[str, str]:
     if ORGANIZATION.search(text) or c in ("employee", "team", "department", "contract"):
         return "organization", c
     return ("personal" if PERSONAL.search(text) else "network"), c
+
+
+# ---------------------------------------------------------------- conversation
+_HI = r"(?:hi+|hello+|hey+|hola|yo|good\s+(?:morning|afternoon|evening|night|day)|salam|slam|aoa|a\.o\.a|as+ala+m\S*(?:[\s-]+(?:o\s+|u\s+)?a?l[ae]i?kum\S*)?|w?alaikum\S*(?:\s+\S*sala+m)?|adaab|namaste|سلام|السلام\s*علیکم|नमस्ते|हाय|हैलो)"
+_WHO = r"(?:[\s,]+(?:there|agent|uplinko|bro|bhai|dear|sir|friend|buddy|everyone|all|assistant|ji|jee))*"
+_CARE = r"(?:how\s+are\s+(?:you|u)(?:\s+(?:doing|today))*|how(?:'s|\s+is)\s+(?:it\s+going|everything|your\s+day|life)|what'?s\s+up|wh?assup|kaise\s+ho|kese\s+ho|kya\s+ha+l\s*(?:hai|he|hain)?|aap\s+kaise\s+hain|kaisi?\s+ho|sab\s+theek)"
+_ELSE = r"(?:thanks?(?:\s+(?:you|a\s+lot|so\s+much|bro))*|thank\s+you(?:\s+(?:so|very)\s+much)?|shukriya?|many\s+thanks|ok(?:ay)?|k|great|nice|cool|good(?:\s+job)?|well\s+done|perfect|wow|bye+|good\s*bye|see\s+you(?:\s+\w+)?|allah\s+hafiz|khuda\s+hafiz|" \
+        r"(?:who|what)\s+are\s+you|what(?:'s|\s+is)\s+your\s+name|are\s+you\s+(?:there|real|human|an?\s+(?:ai|bot|robot|human))|i\s*(?:'m|\s+am)\s+(?:fine|good|ok|okay|tired|bored|happy|sad|back|here|well)|testing|test|tell\s+me\s+a\s+joke|nothing)"
+TALK = re.compile(rf"^\W*(?:{_HI}{_WHO}\W*)?(?:(?:{_CARE}|{_ELSE}){_WHO}\W*)*$", re.I)      # greetings and small talk, and nothing else
+HELP = re.compile(r"^\W*(?:help(?:\s+me)?|what\s+can\s+you\s+do(?:\s+for\s+me)?|how\s+do\s+i\s+use\s+(?:you|this)|show\s+(?:me\s+)?(?:some\s+)?examples)\W*$", re.I)
+_LEAD_HI = re.compile(rf"^\W*{_HI}(?:\s+(?:there|agent|uplinko))*[\s,!.]+(?=\S)", re.I)
+
+
+def talk(text: str) -> bool:
+    return len(text) < 150 and TALK.match(text) is not None
+
+
+def without_greeting(text: str) -> str:
+    """'Hi, create a group called KT' is an instruction."""
+    return text if talk(text) else _LEAD_HI.sub("", text, count=1)
+
+
+TOLD = re.compile(r"\bwhat\b.{0,40}\b(?:i|we)\b.{0,20}\b(?:t(?:ell|old)|sa(?:y|id)|ask(?:ed)?|give|gave|talk(?:ed)?|discuss(?:ed)?|save[d]?|store[d]?|mention(?:ed)?)\b|\bwhat\s+did\s+(?:i|we)\s+do\b|\b(?:did|have)\s+(?:i|we)\s+(?:tell|told|say|said|talk|ask|discuss|mention)|\b(?:our|my)\s+(?:last|previous|earlier)\s+(?:conversation|chat|instructions?|messages?)\b"
+                  r"|\bma?in\s*e\b.{0,40}\b(?:bataya|kaha|bola|poocha|pucha)\b", re.I)
+
+
+def period(text: str, now: datetime) -> tuple[datetime, datetime, str] | None:
+    """The past time that a question names: from, to, and its name. "kal" means yesterday here, because the sentence is about the past."""
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    low = text.lower()
+    if re.search(r"\bday\s+before\s+yesterday\b|\bparso[ny]?\b", low):
+        return day - timedelta(days=2), day - timedelta(days=1), "the day before yesterday"
+    if re.search(r"\byesterday\b|\bkal\b", low):
+        return day - timedelta(days=1), day, "yesterday"
+    if re.search(r"\btoday\b|\baaj\b|\bthis\s+(?:morning|afternoon|evening)\b", low):
+        return day, now + timedelta(minutes=1), "today"
+    if re.search(r"\blast\s+week\b", low):
+        start = day - timedelta(days=now.weekday() + 7)
+        return start, start + timedelta(days=7), "last week"
+    if re.search(r"\bthis\s+week\b", low):
+        return day - timedelta(days=now.weekday()), now + timedelta(minutes=1), "this week"
+    if m := re.search(r"\blast\s+(\d{1,2})\s+days\b", low):
+        return day - timedelta(days=int(m[1])), now + timedelta(minutes=1), f"in the last {m[1]} days"
+    if m := re.search(rf"\b(?:on\s+|last\s+){_DAY}\b", low):
+        n = (now.weekday() - [d.startswith(m[1]) for d in DAYS].index(True)) % 7 or 7
+        return day - timedelta(days=n), day - timedelta(days=n - 1), f"on {(day - timedelta(days=n)):%A}"
+    return None

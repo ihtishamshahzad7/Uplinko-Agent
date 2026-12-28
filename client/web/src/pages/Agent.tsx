@@ -5,8 +5,10 @@ import { useApp } from "../ctx";
 import { Button, ErrorNote, Loading, Note, Page } from "../ui";
 
 type Step = { text: string; state: "running" | "done" | "failed"; detail: string };
-type Task = { id: number; group_id: number; group: string; instruction: string; status: "pending" | "running" | "completed" | "partial" | "failed" | "cancelled"; kind: string; steps: Step[]; answer: string; created_at: string; finished_at: string | null; plan?: { tool: string; by: string; state: string }[]; result: { sources?: string[]; choices?: string[] } };
-const STATUS = { pending: "Pending", running: "Running", completed: "Completed", partial: "Partly completed", failed: "Failed", cancelled: "Stopped" };
+type Task = { id: number; group_id: number | null; group: string; instruction: string; status: "pending" | "running" | "completed" | "partial" | "failed" | "cancelled" | "answered"; kind: string; steps: Step[]; answer: string; created_at: string; finished_at: string | null; plan?: { tool: string; by: string; state: string }[]; result: { sources?: string[]; choices?: string[]; waiting?: boolean; ai?: { model: string; seconds: number; tokens_out?: number; error?: string }[] } };
+const STATUS = { pending: "Pending", running: "Running", completed: "Completed", partial: "Partly completed", failed: "Failed", cancelled: "Stopped", answered: "" };
+/** Talk and answers are no work, so no state is shown for them. */
+const state = (t: Task) => (t.result.waiting && t.status === "partial" ? "Needs your answer" : t.status === "failed" && (t.kind === "chat" || t.kind === "question") ? "No answer" : STATUS[t.status] ?? "");
 const zone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
 const AUDIO = /\.(wav|mp3|m4a|ogg|oga|opus|webm|flac|aac)$/i;
 const EXAMPLES = ["Create a group called Core, code C01, location Lahore", "Add MikroTik router Core-R1 at 10.0.0.1 and put it into group Core", "Collect and organize all information about my network", "What is wrong with my network, and what should I check first?", "Remember that I prefer short reports", "Remind me tomorrow at 9 am to check the backup"];
@@ -27,13 +29,13 @@ function Turn({ t, last, reply }: { t: Task; last: boolean; reply: (s: string) =
     <li className="flex flex-col gap-3">
       <div className="ml-auto max-w-[80%] rounded-lg bg-sunken px-4 py-2.5 break-words whitespace-pre-line">{readable(t.instruction)}</div>
       <div className="panel flex flex-col gap-3 p-4" aria-busy={busy}>
-        <p className="flex flex-wrap items-baseline justify-between gap-3 text-[13px] text-muted"><span><b className={t.status === "failed" ? "text-down" : "text-ink"}>{STATUS[t.status]}</b>, {t.group}</span><span className="flex items-baseline gap-3">{busy && <button type="button" className="underline" onClick={stop}>Stop</button>}{when(t.finished_at ?? t.created_at)}</span></p>
-        {t.status === "pending" && <p role="status">Waiting for the server to take it up…</p>}
-        {t.steps.length > 0 && <details open={busy} key={String(busy)}><summary className="text-[13px] text-muted">{busy ? "Progress" : `${t.steps.length} steps`}</summary>
+        <p className="flex flex-wrap items-baseline justify-between gap-3 text-[13px] text-muted"><span>{state(t) && <b className={t.status === "failed" ? "text-down" : "text-ink"}>{state(t)}{t.group && ", "}</b>}{t.group}</span><span className="flex items-baseline gap-3">{busy && <button type="button" className="underline" onClick={stop}>Stop</button>}{when(t.finished_at ?? t.created_at)}</span></p>
+        {t.status === "pending" && <p role="status">One moment…</p>}
+        {t.steps.length > 0 && (busy || t.kind !== "chat" || t.status === "failed") && <details open={busy} key={String(busy)}><summary className="text-[13px] text-muted">{busy ? "Progress" : t.steps.length === 1 ? "1 step" : `${t.steps.length} steps`}</summary>
           <ol className="mt-1.5 flex flex-col gap-1 text-[14px]">{t.steps.map((s, n) => <li key={n} className="flex gap-2"><span aria-hidden="true" className={`w-4 text-center ${s.state === "failed" ? "text-down" : s.state === "done" ? "text-live" : ""}`}>{s.state === "running" ? "…" : s.state === "failed" ? "✕" : "✓"}</span><span className={s.state === "running" ? "font-medium" : ""}>{s.text}{s.detail && <span className="text-muted">: {s.detail}</span>}</span></li>)}</ol></details>}
         {t.answer && <div className="leading-relaxed break-words whitespace-pre-line">{readable(t.answer)}</div>}
         {last && !busy && !!t.result.choices?.length && <div className="flex flex-wrap gap-2" aria-label="Answers">{t.result.choices.map((c) => <Button key={c} onClick={() => reply(c)}>{c}</Button>)}</div>}
-        {!!t.result.sources?.length && <p className="text-[13px] text-muted">Source: {t.result.sources.join(", ")}{t.plan?.some((p) => p.by === "model") && ". The AI model planned this; the server checked and carried it out"}</p>}
+        {!!t.result.sources?.length && <p className="text-[13px] text-muted">Source: {t.result.sources.join(", ")}{t.plan?.some((p) => p.by === "model") && ". The AI model planned this; the server checked and carried it out"}{!!t.result.ai?.length && ` (${Math.round(t.result.ai.reduce((n, a) => n + a.seconds, 0))} s)`}</p>}
       </div>
     </li>
   );
@@ -58,10 +60,11 @@ export function Agent() {
     running.current = now;
   }, [q.data, qc]);
 
+  const sys = useQuery({ queryKey: ["sys"], queryFn: () => api<{ ai: { running: boolean; installed: boolean; model: string } }>("/system/status"), refetchInterval: 60_000 }), ai = sys.data?.ai;
   const added = async (t: Task) => {
-    if (!groups.some((g) => g.id === t.group_id)) await qc.invalidateQueries({ queryKey: ["groups"] });
-    if (t.group_id !== gid) setGroup(t.group_id);
-    qc.setQueryData<Task[]>(["agent", t.group_id], (l) => [t, ...(l ?? []).filter((x) => x.id !== t.id)]);
+    if (t.group_id !== null && !groups.some((g) => g.id === t.group_id)) await qc.invalidateQueries({ queryKey: ["groups"] });
+    if (t.group_id !== null && t.group_id !== gid) setGroup(t.group_id);
+    qc.setQueryData<Task[]>(["agent", t.group_id ?? gid], (l) => [t, ...(l ?? []).filter((x) => x.id !== t.id)]);
     void qc.invalidateQueries({ queryKey: ["agent"] });
   };
   const run = async (f: () => Promise<void>) => { setSending(true); setError(undefined); setHint(""); try { await f(); } catch (e) { setError(e); } finally { setSending(false); box.current?.focus(); } };
@@ -96,6 +99,7 @@ export function Agent() {
   return (
     <Page title="Agent" intro="Give an instruction, information to store, or a question. The agent stores it on the server, reads your devices without changing them, and keeps watching them.">
       {missing(q.error) ? <Note tone="error">This server runs an older version without the agent. It has to be upgraded to 1.5.0 or newer: sudo bash scripts/upgrade.sh</Note> : <ErrorNote error={q.error} />}
+      {ai && !(ai.running && ai.installed) && <Note tone="warn">{ai.running ? `The AI model ${ai.model} is not installed on the server` : "The AI service on the server is not running"}, so I cannot talk with you or understand free wording. Clear instructions still work. {ai.running ? "An administrator can install it under Settings, AI models, or on the server with: sudo uplinko-agent models" : "On the server, sudo uplinko-agent status shows what is wrong."}</Note>}
       {q.isPending ? <Loading /> : !list.length ? (
         <section className="panel p-4" aria-label="Examples"><h2>What you can write</h2><ul className="mt-2 flex flex-col items-start gap-1.5">{EXAMPLES.map((x) => <li key={x}><button className="rounded-md px-2 py-1 text-left hover:bg-sunken" onClick={() => { setText(x); box.current?.focus(); }}>{x}</button></li>)}</ul></section>
       ) : <ol className="flex flex-col gap-6" aria-label="Instructions">{list.map((t) => <Turn key={t.id} t={t} last={t === last} reply={(x) => void give(x)} />)}</ol>}

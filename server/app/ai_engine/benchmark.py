@@ -59,6 +59,8 @@ CASES: list[tuple[str, str, Callable]] = [
     ("Planning", "Create site Sialkot POP in Sialkot. Add Huawei router SKT-R1 10.60.0.1 there. Then collect everything about it.", both(step("create_site", name="Sialkot POP"), step("save_device", name="SKT-R1", ip="10.60.0.1"), step("collect"))),
     ("Planning", "Remind me every Friday at 5 pm to test the generator", step("remind", when="T17:00", repeat="weekly")),
     ("Planning", "3 January ko subah 10 baje SSL certificate renew karne ka yaad dilana", step("remind", when="2027-01-03T10:00")),
+    ("Conversation", "I had a really long day at the office", both(step("chat"), no("remember"))),
+    ("Conversation", "yaar aaj bohat thak gaya hoon", both(step("chat"), no("remember"))),
     ("Asking", "Change it to the other one", step("ask")),
     ("Asking", "Add the new router", step("ask")),
     ("Asking", "Set up the thing we talked about for the customer", step("ask")),

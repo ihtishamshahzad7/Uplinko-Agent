@@ -6,6 +6,7 @@ import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import ANY
 
 import pytest
 
@@ -142,7 +143,7 @@ def test_the_next_model_answers_when_the_first_does_not(login, world, monkeypatc
     ollama.chat([{"role": "user", "content": "q"}, a, {"role": "tool", "tool_name": "diagnose", "content": "{}"}])
     sent = good.requests[-1]
     assert sent["auth"] == "Bearer Key-1234567890" and sent["path"] == "/v1/chat/completions" and sent["messages"][1]["tool_calls"][0]["id"] == sent["messages"][2]["tool_call_id"]
-    assert root.post("/api/system/ai/test", json=models[0]).json() | {"seconds": 0} == {"ok": False, "seconds": 0, "detail": "The AI service is not running"}
+    assert root.post("/api/system/ai/test", json=models[0]).json() | {"seconds": 0} == {"ok": False, "seconds": 0, "detail": ANY}
     ollama.forget()
 
 

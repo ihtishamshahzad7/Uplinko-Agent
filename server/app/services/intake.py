@@ -56,7 +56,7 @@ class Link:
 
 @dataclass
 class Read:
-    kind: str = "store"              # question, collect, store, monitor, unmonitor, refuse, help, note
+    kind: str = "store"              # chat, question, collect, store, monitor, unmonitor, refuse, help, note
     network: str = ""
     new_network: bool = False
     devices: list[Dev] = field(default_factory=list)
@@ -332,7 +332,6 @@ _OBJECTS = re.compile(r"\b(?:network|networks|devices?|routers?|switch(?:es)?|ol
 _REFUSE = re.compile(r"^\s*(?:(?:please|pls|now|ok|agent|uplinko|can you|could you)[,\s]+)*(?:reboot|restart|reset|shut\s*down|shutdown|power\s+off|disable|enable|configure|block|unblock|fail\s*over|switch\s+(?:over|to|the\s+traffic|traffic)|"
                      r"(?:change|set|remove|delete|add|create|apply|push)\s+(?:the\s+|a\s+)?(?:config\w*|route|firewall|vlan\s+\d+\s+(?:on|to|from)|port\s+\S+\s+to|interface\s+\S+\s+(?:on|to|from))|run\s+(?:the\s+)?command)\b", re.I)
 _DELETE = re.compile(r"^\s*(?:(?:please|pls|agent|uplinko)[,\s]+)*(?:delete|remove|forget|erase|clear|wipe)\b", re.I)
-_HELLO = re.compile(r"^\W*(?:hi|hello|hey|salam|aoa|assalam\S*(?:\s+o?\s*\S+)?|thanks|thank you|shukria|ok|okay|test|testing|help)(?:\s+(?:there|agent|uplinko))?\W*$", re.I)
 WANTS = {"interfaces": r"\binterfaces?\b|\bports?\b", "addresses": r"\bip\b|\baddress(?:es)?\b|\bsubnets?\b", "vlans": r"\bvlans?\b", "traffic": r"\btraffic\b|\bstatistics\b|\bbandwidth\b|\butili[sz]ation\b|\bupload\b|\bdownload\b",
          "links": r"\bconnections?\b|\bconnected\b|\blinks?\b|\btopology\b|\bneighbou?rs?\b", "paths": r"\bbackup\b|\bprimary\b|\bpaths?\b"}
 
@@ -365,7 +364,7 @@ def wants(text: str) -> tuple[set[str], set[str]]:
 
 
 def read(text: str, devices: Iterable[str] = (), networks: Iterable[str] = ()) -> Read:
-    from . import configfile, memory
+    from . import configfile, memory, words
     text = text.strip()
     r, known = Read(), list(devices)
     r.network, r.new_network = network_name(text, networks)
@@ -381,8 +380,11 @@ def read(text: str, devices: Iterable[str] = (), networks: Iterable[str] = ()) -
         r.unplaced = sorted(markers)
         r.kind = "config"
         return r
-    if _HELLO.match(text):
+    if words.HELP.match(text):
         r.kind = "help"
+        return r
+    if words.talk(text):
+        r.kind = "chat"
         return r
     note = memory.wanted(text)
     if note is not None and not IP.search(note):

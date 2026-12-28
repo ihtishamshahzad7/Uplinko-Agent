@@ -63,7 +63,7 @@ def tell(c, words, group=None, ok=201, **kw):
         while tid := agent.claim(db):
             agent.run(tid)
     t = c.get(f"/api/agent/tasks/{r.json()['id']}").json()
-    assert t["status"] in ("completed", "partial", "failed") and all(s["state"] != "running" for s in t["steps"]), t
+    assert t["status"] in ("answered", "completed", "partial", "failed") and all(s["state"] != "running" for s in t["steps"]), t
     return t
 
 
@@ -314,7 +314,7 @@ def test_viewer_may_ask_but_not_store(login, world, monkeypatch):
     v = login("view_a")
     t = tell(v, "Add router R-1 at 10.1.0.1", world["a"])
     assert t["status"] == "failed" and "Nothing was changed" in t["answer"] and rows(NetworkDevice) == []
-    assert tell(v, "Which devices do you know?", world["a"])["status"] == "completed"
+    assert tell(v, "Which devices do you know?", world["a"])["status"] == "answered"
     assert tell(v, "hello there", world["b"], ok=404)
 
 
@@ -428,8 +428,9 @@ def test_answer_without_a_lookup_is_marked_as_general_knowledge(net, monkeypatch
     m = MockOllama({"content": "OSPF is a routing protocol."})
     monkeypatch.setattr(get_settings(), "ollama_url", m.url)
     monkeypatch.setattr(agent, "_model_ready", lambda: True)
-    a = tell(c, "How does OSPF work?")["answer"]
-    assert a.startswith("No network") or "General knowledge of the AI model, not checked" in a
+    g = tell(c, "Create a new network called Core Network")["group_id"]
+    a = tell(c, "How does OSPF work?", g)["answer"]
+    assert "General knowledge of the AI model, not checked" in a
 
 
 def test_history_is_append_only_for_agent_changes(net):
