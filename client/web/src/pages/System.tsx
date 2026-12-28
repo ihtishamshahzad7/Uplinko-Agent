@@ -3,6 +3,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { api, when, type Row } from "../api";
 import { useApp, useGroupQuery } from "../ctx";
 import { RecordForm, type F, type Values } from "../RecordForm";
+import { AiModels, ServerUpdate } from "./Server";
 import { Button, Empty, ErrorNote, Field, Loading, Note, Page, Scroll } from "../ui";
 
 function SettingsForm({ title, intro, fields, values, save }: { title: string; intro: string; fields: F[]; values: Values; save: (v: Values) => Promise<unknown> }) {
@@ -30,6 +31,7 @@ export function Settings() {
       {sys.data && <SettingsForm title="Whole server" intro="Applies to all groups." values={sys.data} save={async (b) => { await api("/system/settings", { method: "PUT", body: b }); qc.invalidateQueries(); }} fields={[
         { key: "session_hours", label: "Sign-in lasts (hours)", type: "number" },
         { key: "event_retention_days", label: "Keep events and alerts (days)", type: "number" }, { key: "audio_retention_days", label: "Keep recordings (days)", type: "number", hint: "0 deletes each recording right after it becomes text." }, { key: "conversation_retention_days", label: "Keep assistant chats (days)", type: "number", hint: "0 never saves them. Each client can also turn saving off." }, { key: "measurement_retention_days", label: "Keep measurements (days)", type: "number", hint: "Traffic, processor, memory and response times." }, { key: "syslog_retention_days", label: "Keep device logs (days)", type: "number" }]} />}
+      {admin && <div className="grid gap-4 xl:grid-cols-2"><ServerUpdate /><AiModels /></div>}
       {sys.data && <p className="text-[13px] text-muted">Set on the server in /etc/uplinko-agent/uplinko.env: AI model {sys.data.fixed.ai_model}, speech model {sys.data.fixed.voice_model}, LibreNMS {sys.data.fixed.librenms}.</p>}
     </Page>
   );

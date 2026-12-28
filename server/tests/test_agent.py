@@ -333,13 +333,13 @@ def test_private_notes_are_private_also_for_administrators(login, world, monkeyp
     assert a.put(f"/api/notes/{n['id']}", json={"title": n["title"], "body": n["body"]}).json()["private"] is True  # an older client does not publish it
 
 
-def test_no_changes_to_devices_and_no_deleting(net):
+def test_no_changes_to_devices_and_no_deleting_without_a_yes(net):
     c, routers = net
     g = tell(c, ADD)["group_id"]
     n = len(routers["Core-R1"].commands)
     for words in ("Reboot Core-R1", "Disable interface ether1 on Core-R1", "Switch traffic to the backup"):
         assert "I only read devices" in tell(c, words, g)["answer"]
-    assert "Nothing was deleted" in tell(c, "Delete Core-R1", g)["answer"] and len(rows(NetworkDevice)) == 2 and len(routers["Core-R1"].commands) == n
+    assert "Shall I delete the device “Core-R1”?" in tell(c, "Delete Core-R1", g)["answer"] and len(rows(NetworkDevice)) == 2 and len(routers["Core-R1"].commands) == n
 
 
 # ---------------------------------------------------------------- monitoring and alerts
@@ -414,7 +414,7 @@ def test_document_with_a_configuration(net):
 def test_free_text_uses_the_model_but_only_literal_facts_are_stored(net, monkeypatch):
     c, _ = net
     from app.core.config import get_settings
-    m = MockOllama({"content": json.dumps({"sites": [{"name": "Gujrat"}], "devices": [{"name": "Tower-Sw", "vendor": "cisco_ios", "device_type": "switch", "site": "Gujrat", "mgmt_address": "10.77.0.9"}], "questions": ["Which VLAN is used?"]})})
+    m = MockOllama({"content": json.dumps({"understood": "", "steps": []})}, {"content": json.dumps({"sites": [{"name": "Gujrat"}], "devices": [{"name": "Tower-Sw", "vendor": "cisco_ios", "device_type": "switch", "site": "Gujrat", "mgmt_address": "10.77.0.9"}], "questions": ["Which VLAN is used?"]})})
     monkeypatch.setattr(get_settings(), "ollama_url", m.url)
     monkeypatch.setattr(agent, "_model_ready", lambda: True)
     t = tell(c, "At the tower in Gujrat we have two switches and several customers behind the network cabinet")

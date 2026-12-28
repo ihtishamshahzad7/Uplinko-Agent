@@ -15,11 +15,12 @@ from ..auth.deps import DB, Admin, MonitorManager, Operator, Viewer, check_group
 from ..auth.security import verify_password
 from ..core import runtime
 from ..core.config import get_settings
+from ..core.crypto import encrypt
 from ..core.ratelimit import limiter
 from ..discovery.collector import config_for
 from ..integrations import librenms
 from ..models import Alert, Client, Group, Location, MonitoringConfig, Transmission, now
-from ..schemas.api import AckIn, MonitoringIn, RestoreIn, SystemIn
+from ..schemas.api import AckIn, AiIn, AiModelIn, MonitoringIn, RestoreIn, SystemIn, UpdateIn
 from ..services.audit import audit, diff, row_dict
 from ..voice_engine import engine as voice
 from .checks import syslog_status
@@ -161,10 +162,10 @@ def _backup_state() -> dict:
 
 def _request(action: str, **extra) -> None:
     if not _control("").is_dir():
-        raise HTTPException(503, "The host service for backups is not installed. Use: sudo uplinko-agent backup")
+        raise HTTPException(503, f"The host service is not installed. On the server, use: sudo uplinko-agent { {"check": "help", "update": "help"}.get(action, action)}")
     st = _backup_state()
     if st["waiting"] or (st["status"] or {}).get("state") == "running":
-        raise HTTPException(409, "Another backup or restore is still running")
+        raise HTTPException(409, "Another backup, restore or update is still running")
     tmp = _control(".request.tmp")
     tmp.write_text(json.dumps({"action": action, **extra}))
     tmp.replace(_control("request.json"))
@@ -193,4 +194,94 @@ def start_restore(body: RestoreIn, db: DB, user: Admin) -> dict:
     audit(db, user, "restore_requested", file=body.file)
     db.commit()
     _request("restore", file=body.file)
+    return {"accepted": True}
+
+
+# ---------------------------------------------------------------- updates of the server
+@router.get("/system/update", tags=["system"])
+def update_state(user: Admin) -> dict:
+    """latest is what the host service found at its last look on GitHub."""
+    from ..main import VERSION
+    u, st = _load("update.json", {}), _backup_state()
+    latest = u.get("latest") or ""
+    newer = bool(latest) and tuple(map(int, latest.split("."))) > tuple(map(int, VERSION.split(".")))
+    return {"available": st["available"], "current": VERSION, "latest": latest, "newer": newer, "checked_at": u.get("at"), "error": u.get("error", ""), "waiting": st["waiting"],
+            "status": st["status"] if st["status"] and st["status"].get("action") in ("update", "models") else None}
+
+
+@router.post("/system/update/check", status_code=202, tags=["system"])
+def check_update(user: Admin) -> dict:
+    limiter.hit("update-check", 10, 600)
+    _request("check")
+    return {"accepted": True}
+
+
+@router.post("/system/update", status_code=202, tags=["system"])
+def start_update(body: UpdateIn, db: DB, user: Admin) -> dict:
+    """The host service loads exactly this version from the project's GitHub page, makes and checks a backup, and then upgrades."""
+    limiter.hit(f"pw:{user.id}", 8, 300)
+    if not verify_password(user.password_hash, body.password):
+        raise HTTPException(422, "The password is wrong")
+    if not (s := update_state(user))["newer"] or s["latest"] != body.version:
+        raise HTTPException(409, "This is not the newest version. Check again.")
+    _request("update", version=body.version)
+    audit(db, user, "update_requested", version=body.version)
+    db.commit()
+    return {"accepted": True}
+
+
+# ---------------------------------------------------------------- AI models
+def _ai(db: DB) -> dict:
+    saved = runtime.read(db, "ai") or {}
+    return {"models": [{**{k: m.get(k) for k in ("provider", "url", "model", "think", "external")}, "has_key": bool(m.get("key_enc"))} for m in saved.get("models", [])],
+            "embedding": saved.get("embedding", get_settings().embedding_model), "default": get_settings().ollama_model, "state": ollama.status()}
+
+
+@router.get("/system/ai", tags=["system"])
+def ai_settings(db: DB, user: Admin) -> dict:
+    """The models in the order in which they are tried. An empty list means: only the model of the settings file."""
+    return _ai(db)
+
+
+@router.put("/system/ai", tags=["system"])
+def set_ai_settings(body: AiIn, db: DB, user: Admin) -> dict:
+    old = {(m["provider"], m["url"], m["model"]): m.get("key_enc", "") for m in (runtime.read(db, "ai") or {}).get("models", [])}
+    models = []
+    for m in body.models:
+        external = not ollama.is_local(m.url or get_settings().ollama_url)
+        if external and not m.external:
+            raise HTTPException(422, f"{m.url} is outside this network. Mark it as external: it then gets only general questions without any of your records.")
+        models.append({"provider": m.provider, "url": m.url.rstrip("/"), "model": m.model, "think": m.think, "external": external or m.external,
+                       "key_enc": encrypt(m.key) if m.key else old.get((m.provider, m.url.rstrip("/"), m.model), "")})
+    runtime.write(db, "ai", {"models": models, "embedding": body.embedding})
+    audit(db, user, "ai_settings", models=[f"{m['provider']} {m['model']}{' (external)' if m['external'] else ''}" for m in models], embedding=body.embedding)
+    db.commit()
+    ollama.forget()
+    return _ai(db)
+
+
+@router.post("/system/ai/test", tags=["system"])
+def test_ai_model(body: AiModelIn, db: DB, user: Admin) -> dict:
+    """One small question to this one model, without any of your data."""
+    limiter.hit(f"ai-test:{user.id}", 20, 600)
+    saved = next((m for m in (runtime.read(db, "ai") or {}).get("models", []) if (m["provider"], m["url"], m["model"]) == (body.provider, body.url.rstrip("/"), body.model)), {})
+    db.commit()
+    m = {**body.model_dump(exclude={"key"}), "url": body.url or get_settings().ollama_url, "key_enc": encrypt(body.key) if body.key else saved.get("key_enc", "")}
+    start = time.monotonic()
+    try:
+        a = ollama.one(m, [{"role": "user", "content": "Return the numbers 2 and 3 added, as JSON."}], schema={"type": "object", "properties": {"sum": {"type": "integer"}}, "required": ["sum"]})
+        ok, detail = json.loads(a["content"].split("</think>")[-1]).get("sum") == 5, ""
+    except ollama.AIError as e:
+        ok, detail = False, str(e)
+    except (ValueError, AttributeError):
+        ok, detail = False, "It answers, but not in the form that was asked for, so it cannot plan instructions"
+    return {"ok": ok, "seconds": round(time.monotonic() - start, 1), "detail": detail or ("" if ok else "It answered, but the answer was wrong")}
+
+
+@router.post("/system/ai/install", status_code=202, tags=["system"])
+def install_models(db: DB, user: Admin) -> dict:
+    """Loads the language, search and speech models of the settings on the server. Takes long."""
+    _request("models")
+    audit(db, user, "models_requested")
+    db.commit()
     return {"accepted": True}

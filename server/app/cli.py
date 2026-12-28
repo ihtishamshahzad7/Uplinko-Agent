@@ -44,30 +44,15 @@ def download_voice() -> int:
     return 0
 
 
-def benchmark() -> int:
-    """Times the language model with the real extraction prompt, so the numbers match everyday use."""
-    import time
+def benchmark(models: str) -> int:
+    from .ai_engine.benchmark import main as run
+    return run([m.strip() for m in models.split(",") if m.strip()])
 
-    import httpx
 
-    from .ai_engine.extract import SYSTEM, AIExtraction
-    s = get_settings()
-    text = "Azam Fiber ki primary MikroTik One ether1 se Cisco Switch One tak jati hai, VLAN 100. Backup MikroTik Two se Cisco Switch Two tak, VLAN 200."
-    body = {"model": s.ollama_model, "stream": False, "think": False, "format": AIExtraction.model_json_schema(), "options": {"temperature": 0, "num_ctx": s.ollama_num_ctx},
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps({"transcript": text})}]}
-    for run in ("first (loads the model)", "second"):
-        start = time.monotonic()
-        try:
-            r = httpx.post(f"{s.ollama_url}/api/chat", json=body, timeout=900).json()
-        except (httpx.HTTPError, ValueError) as e:
-            print(f"The AI service did not answer: {e}", file=sys.stderr)
-            return 1
-        if "message" not in r:
-            print(f"The AI service refused: {r.get('error')}", file=sys.stderr)
-            return 1
-        speed = r.get("eval_count", 0) / (r.get("eval_duration") or 1) * 1e9
-        print(f"{run}: {time.monotonic() - start:.1f} s, {speed:.1f} tokens per second")
-    print(r["message"]["content"])
+def ai_models() -> int:
+    """Names of the models on this server's own AI service that an administrator chose."""
+    from .ai_engine.ollama import config
+    print("\n".join(m["model"] for m in config()["models"] if m["provider"] == "ollama" and m["url"] == get_settings().ollama_url))
     return 0
 
 
@@ -100,7 +85,9 @@ def main() -> int:
     sub.add_parser("download-voice-model")
     t = sub.add_parser("transcribe", help="benchmark the speech model on a file")
     t.add_argument("file")
-    sub.add_parser("benchmark", help="measure the language model")
+    b = sub.add_parser("benchmark", help="test language models with the real prompts")
+    b.add_argument("--models", default="", help="names, separated by commas; empty: as the program uses them")
+    sub.add_parser("ai-models")
     sub.add_parser("openapi", help="print the API description")
     d = sub.add_parser("redact-secrets", help="find passwords and keys in stored text; --apply takes them out")
     d.add_argument("--apply", action="store_true")
@@ -115,7 +102,9 @@ def main() -> int:
     if args.cmd == "download-voice-model":
         return download_voice()
     if args.cmd == "benchmark":
-        return benchmark()
+        return benchmark(args.models)
+    if args.cmd == "ai-models":
+        return ai_models()
     if args.cmd == "transcribe":
         import time
 

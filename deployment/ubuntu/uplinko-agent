@@ -19,6 +19,7 @@ case $cmd in
   verify-backup) exec bash "$S/verify-backup.sh" "$@" ;;
   redact-secrets) exec bash "$S/redact-secrets.sh" "$@" ;;
   restore) exec bash "$S/restore.sh" "$@" ;;
+  rollback) cp -r "$S" /tmp/uplinko-rollback.$$ && exec bash "/tmp/uplinko-rollback.$$/rollback.sh" ;;
   client-access) exec bash "$S/client-access.sh" "$@" ;;
   wireguard) exec bash "$S/wireguard.sh" "$@" ;;
   uninstall) cp -r "$S" /tmp/uplinko-uninstall.$$ && exec bash "/tmp/uplinko-uninstall.$$/uninstall.sh" "$@" ;;
@@ -27,7 +28,7 @@ case $cmd in
     printf '%s\n' "$pw" | compose exec -T api python -m app.cli create-admin --username "${1:-admin}"
     echo "Temporary password: $pw" ;;
   benchmark)
-    compose exec -T api python -m app.cli benchmark ;;
+    compose exec -T api python -m app.cli benchmark "$@" ;;
   test-voice)
     f=${1:?Give an audio file}
     compose exec -T api sh -c 'cat > /tmp/audio && python -m app.cli transcribe /tmp/audio; rm -f /tmp/audio' < "$f" ;;
@@ -41,8 +42,9 @@ sudo uplinko-agent COMMAND
   verify-backup [FILE]       restore a backup into a temporary database and compare it
   redact-secrets [--apply]   find passwords and keys in stored text; --apply takes them out
   restore FILE               replace the data with a backup
+  rollback                   go back to the version before the last upgrade, with the records of today
   reset-admin [USERNAME]     new temporary administrator password
-  benchmark                  measure the AI model on this server
+  benchmark [--models A,B]   test AI models on this server: understanding, Urdu, planning, tools, speed
   test-voice FILE            transcribe a recording and show how long it took
   client-access              address and fingerprint for the Windows program
   wireguard                  manage this server's own tunnel interface

@@ -1,0 +1,370 @@
+
+=== API /agent/tasks: Create a new network called Core Network
+{
+ "status": "completed",
+ "kind": "store",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "information to store, network Core Network"
+  }
+ ],
+ "answer": "I created the network Core Network.\nCore Network is empty and ready. Tell me its first device, for example: Add MikroTik router Core-R1 at 10.0.0.1, and then its API login"
+}
+
+=== API /agent/tasks: Create a group called KT | MSG009 | TP Support, location Sargodha, Pakistan.
+{
+ "status": "completed",
+ "kind": "create_group",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "understood 1 step, network Core Network"
+  },
+  {
+   "text": "Carrying out the steps",
+   "state": "done",
+   "detail": ""
+  }
+ ],
+ "answer": "Created group KT\n- Name: KT\n- Code: MSG009\n- Description: TP Support\n- Location: Sargodha, Pakistan\n- Network: Core Network"
+}
+
+=== SQL: SELECT g.name, g.code, g.description, l.address AS location, n.name AS network, g.source, g.source_ref, to_char(g.created_at,'HH24:MI:SS') AS created FROM device_groups g LEFT JOIN locations l ON l.id=g.location_id JOIN groups n ON n.id=g.group_id ORDER BY g.id
+ name |  code  | description |      location      |   network    | source |  source_ref   | created  
+------+--------+-------------+--------------------+--------------+--------+---------------+----------
+ KT   | MSG009 | TP Support  | Sargodha, Pakistan | Core Network | chat   | Instruction 2 | 07:53:53
+(1 row)
+
+
+
+=== SQL: SELECT id, title FROM notes
+ id | title 
+----+-------
+(0 rows)
+
+
+
+=== API /agent/tasks: Remember that I prefer reports with clear explanations and practical results.
+{
+ "status": "completed",
+ "kind": "remember",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "understood 1 step, network Core Network"
+  },
+  {
+   "text": "Carrying out the steps",
+   "state": "done",
+   "detail": ""
+  }
+ ],
+ "answer": "I will remember this. It is in your personal memory, as preference: \u201cI prefer reports with clear explanations and practical results.\u201d. Only you can see it, and I use it when I answer you."
+}
+
+=== SQL: SELECT scope, category, private, body FROM notes ORDER BY id
+  scope   |  category  | private |                              body                               
+----------+------------+---------+-----------------------------------------------------------------
+ personal | preference | t       | I prefer reports with clear explanations and practical results.
+(1 row)
+
+
+
+=== API /agent/tasks: Add MikroTik router Core-R1 at 127.0.9.1, API user monitor password (password), and MikroTik switch SW-1 at 127.0.9.2, API user monitor password (password). Add MikroTik router Core-R2 at 127.0.9.3, API user monitor password (password). Backup of Core-R1 is Core-R2. Put them into group KT.
+{
+ "status": "completed",
+ "kind": "store",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "understood 2 steps, network Core Network"
+  },
+  {
+   "text": "Carrying out the steps",
+   "state": "done",
+   "detail": "information to store, network Core Network"
+  },
+  {
+   "text": "Comparing with the stored records and saving",
+   "state": "done",
+   "detail": "4 saved and read back from the database"
+  },
+  {
+   "text": "Checking what is already stored",
+   "state": "done",
+   "detail": "3 devices, 0 interfaces, 0 addresses, 0 connections"
+  },
+  {
+   "text": "Finding what is missing",
+   "state": "done",
+   "detail": "3 devices can be read, 0 cannot"
+  },
+  {
+   "text": "Reading 3 devices",
+   "state": "done",
+   "detail": "3 of 3 read"
+  },
+  {
+   "text": "Second reading for the traffic",
+   "state": "done",
+   "detail": ""
+  },
+  {
+   "text": "Organizing and saving",
+   "state": "done",
+   "detail": "2 connections known"
+  },
+  {
+   "text": "Carrying out the remaining steps",
+   "state": "done",
+   "detail": ""
+  }
+ ],
+ "answer": "Saved:\n- login Core-R1 (API, encrypted)\n- device Core-R1 (MikroTik router, 127.0.9.1)\n- login SW-1 (API, encrypted)\n- device SW-1 (MikroTik switch, 127.0.9.2)\n- login Core-R2 (API, encrypted)\n- device Core-R2 (MikroTik router, 127.0.9.3)\n- backup Core-R1: Core-R2\n- Core-R1: MikroTik CCR2004 router, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 2 connections, busiest port in 1.9 Mbps / out 7.5 Mbps\n- Core-R2: MikroTik CCR2004 router, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 0 connections, busiest port in 1.9 Mbps / out 7.5 Mbps\n- SW-1: MikroTik CCR2004 switch, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 1 connection, busiest port in 1.9 Mbps / out 7.5 Mbps\nMonitoring is on for Core-R1, Core-R2, SW-1. I show an alert here when it stops answering.\nI allowed the server to contact 127.0.9.1, only this address.\nI allowed the server to contact 127.0.9.2, only this address.\nI allowed the server to contact 127.0.9.3, only this address.\n\nCore-R2, SW-1, Core-R1 now belong to the group KT (MSG009)."
+}
+
+=== API /agent/tasks: Collect and organize all available information about my Core Network, including routers, switches, OLTs, interfaces, IP addresses, traffic statistics, connections and related network information.
+{
+ "status": "partial",
+ "kind": "collect",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "collect and organize, network Core Network"
+  },
+  {
+   "text": "Checking what is already stored",
+   "state": "done",
+   "detail": "3 devices, 9 interfaces, 3 addresses, 2 connections"
+  },
+  {
+   "text": "Finding what is missing",
+   "state": "done",
+   "detail": "3 devices can be read, 0 cannot"
+  },
+  {
+   "text": "Reading 3 devices",
+   "state": "done",
+   "detail": "3 of 3 read"
+  },
+  {
+   "text": "Organizing and saving",
+   "state": "done",
+   "detail": "1 saved and read back from the database"
+  }
+ ],
+ "answer": "Core Network: 3 of 3 devices were read now.\n- Core-R1: MikroTik CCR2004 router, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 2 connections, busiest port in 1.4 Mbps / out 5.7 Mbps\n- Core-R2: MikroTik CCR2004 router, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 0 connections, busiest port in 1.4 Mbps / out 5.8 Mbps\n- SW-1: MikroTik CCR2004 switch, 7.16 (stable). 3 interfaces (2 up), 1 address, 1 VLAN, 1 connection, busiest port in 1.4 Mbps / out 5.7 Mbps\nNewly found through neighbours, stored without access:\n- OLT-Gujrat (reported by Core-R1 ether2)\nConnections:\n- Core-R1 ether1 \u2194 SW-1 ether1 (MNDP, last seen [[2026-12-28T07:54:16+00:00]])\n- Core-R1 ether2 \u2194 OLT-Gujrat ge1 (MNDP, last seen [[2026-12-28T07:54:16+00:00]])\nStill missing:\n- Core-R2: connections (no LLDP, CDP or MNDP neighbour reported)\n- OLT-Gujrat: access method and login; interfaces, addresses and traffic (never read)"
+}
+
+=== API /agent/tasks: Show me all devices in my Core Network.
+{
+ "status": "completed",
+ "kind": "question",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "a question, network Core Network"
+  },
+  {
+   "text": "Looking in the stored records",
+   "state": "done",
+   "detail": "found in the records of this network"
+  }
+ ],
+ "answer": "Devices in Core Network: 4\n- Core-R1: MikroTik CCR2004 router, 127.0.9.1, HEALTHY, last check [[2026-12-28T07:54:16+00:00]]\n- Core-R2: MikroTik CCR2004 router, 127.0.9.3, HEALTHY, last check [[2026-12-28T07:54:16+00:00]]\n- OLT-Gujrat: Huawei OLT Huawei MA5800, 10.99.0.7, UNKNOWN, last check never\n- SW-1: MikroTik CCR2004 switch, 127.0.9.2, HEALTHY, last check [[2026-12-28T07:54:16+00:00]]"
+}
+
+=== API /agent/tasks: Show me all devices in group KT
+{
+ "status": "completed",
+ "kind": "question",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "a question, network Core Network"
+  },
+  {
+   "text": "Looking in the stored records",
+   "state": "done",
+   "detail": "found in the stored records"
+  }
+ ],
+ "answer": "Group KT\n- Name: KT\n- Code: MSG009\n- Description: TP Support\n- Location: Sargodha, Pakistan\n- Network: Core Network\n- Devices: 3\n  - Core-R1: MikroTik CCR2004 router, 127.0.9.1, HEALTHY, last check [[2026-12-28T07:54:16+00:00]]\n  - Core-R2: MikroTik CCR2004 router, 127.0.9.3, HEALTHY, last check [[2026-12-28T07:54:16+00:00]]\n  - SW-1: MikroTik CCR2004 switch, 127.0.9.2, HEALTHY, last check [[2026-12-28T07:54:16+00:00]]\n- Recorded: you told me [[2026-12-28T07:53:53+00:00]]"
+}
+
+=== SQL: SELECT d.name, g.name AS device_group, l.name AS site, d.status, d.verification_state FROM network_devices d LEFT JOIN device_groups g ON g.id=d.device_group_id LEFT JOIN locations l ON l.id=d.location_id ORDER BY d.name
+    name    | device_group | site | status  | verification_state 
+------------+--------------+------+---------+--------------------
+ Core-R1    | KT           |      | HEALTHY | VERIFIED
+ Core-R2    | KT           |      | HEALTHY | VERIFIED
+ OLT-Gujrat |              |      | UNKNOWN | UNVERIFIED
+ SW-1       | KT           |      | HEALTHY | VERIFIED
+(4 rows)
+
+
+
+=== SQL: DELETE FROM device_groups WHERE code='MSG009'
+DELETE 1
+
+
+=== API /agent/tasks (spoken)
+{
+ "instruction": "Create a group called KT, MSG 009, TP Support, location Sargodha, Pakistan.",
+ "source": "voice",
+ "status": "completed",
+ "plan": [
+  {
+   "tool": "create_group",
+   "args": {
+    "name": "KT",
+    "code": "MSG009",
+    "description": "TP Support",
+    "location": "Sargodha, Pakistan"
+   },
+   "by": "rules",
+   "state": "done",
+   "result": "Created group KT\n- Name: KT\n- Code: MSG009\n- Description: TP Support\n- Location: Sargodha, Pakistan\n- Network: Core Network"
+  }
+ ],
+ "answer": "Created group KT\n- Name: KT\n- Code: MSG009\n- Description: TP Support\n- Location: Sargodha, Pakistan\n- Network: Core Network"
+}
+
+=== SQL: SELECT g.name, g.code, g.description, l.address AS location, n.name AS network, g.source, g.source_ref, to_char(g.created_at,'HH24:MI:SS') AS created FROM device_groups g LEFT JOIN locations l ON l.id=g.location_id JOIN groups n ON n.id=g.group_id ORDER BY g.id
+ name |  code  | description |      location      |   network    | source |  source_ref   | created  
+------+--------+-------------+--------------------+--------------+--------+---------------+----------
+ KT   | MSG009 | TP Support  | Sargodha, Pakistan | Core Network | chat   | Instruction 8 | 07:54:25
+(1 row)
+
+
+
+=== API /agent/tasks: What kind of reports do I prefer?
+{
+ "status": "completed",
+ "kind": "question",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "a question, network Core Network"
+  },
+  {
+   "text": "Looking in the stored records",
+   "state": "done",
+   "detail": "found in the stored records"
+  }
+ ],
+ "answer": "You told me:\n- I prefer reports with clear explanations and practical results. ([[2026-12-28T07:53:56+00:00]])"
+}
+
+=== API /agent/tasks: Create a group called KT | MSG009 | TP Support, location Sargodha, Pakistan.
+{
+ "status": "completed",
+ "kind": "create_group",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "understood 1 step, network Core Network"
+  },
+  {
+   "text": "Carrying out the steps",
+   "state": "done",
+   "detail": ""
+  }
+ ],
+ "answer": "Already stored, no second one made: group KT\n- Name: KT\n- Code: MSG009\n- Description: TP Support\n- Location: Sargodha, Pakistan\n- Network: Core Network"
+}
+
+=== SQL: SELECT g.name, g.code, g.description, l.address AS location, n.name AS network, g.source, g.source_ref, to_char(g.created_at,'HH24:MI:SS') AS created FROM device_groups g LEFT JOIN locations l ON l.id=g.location_id JOIN groups n ON n.id=g.group_id ORDER BY g.id
+ name |  code  | description |      location      |   network    | source |  source_ref   | created  
+------+--------+-------------+--------------------+--------------+--------+---------------+----------
+ KT   | MSG009 | TP Support  | Sargodha, Pakistan | Core Network | chat   | Instruction 8 | 07:54:25
+(1 row)
+
+
+
+=== SQL: SELECT count(*), count(DISTINCT name) AS names FROM network_devices
+ count | names 
+-------+-------
+     4 |     4
+(1 row)
+
+
+
+=== API /agent/tasks: Add the new switch to that site
+{
+ "status": "completed",
+ "kind": "assign",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "understood 1 step, network Core Network"
+  },
+  {
+   "text": "Carrying out the steps",
+   "state": "done",
+   "detail": ""
+  }
+ ],
+ "answer": "SW-1 now belongs to the site Sargodha."
+}
+
+=== API /agent/tasks: Organize the holiday thing for the guys
+{
+ "status": "partial",
+ "kind": "store",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "information to store, network Core Network"
+  }
+ ],
+ "answer": "I am not sure what you want me to do, so I changed nothing. Say it in another way, for example:\n  Create a group called \u2026\n  Add MikroTik router \u2026 at 10.0.0.1\n  Why is \u2026 down?\n  Remind me tomorrow at 9 am to \u2026\nIf it is only something to keep, say: Save it as a note."
+}
+
+=== API /agent/tasks: Why is Core-R1 down and what should I check first?
+{
+ "status": "completed",
+ "kind": "question",
+ "group": "Core Network",
+ "steps": [
+  {
+   "text": "Understanding the instruction",
+   "state": "done",
+   "detail": "a question, network Core Network"
+  },
+  {
+   "text": "Looking in the stored records",
+   "state": "done",
+   "detail": "comparing states, connections, ports and changes"
+  }
+ ],
+ "answer": "Possible: The cable to SW-1 was up at the last reading, so more likely the management address of Core-R1, its access list or service, or the device hangs.\n\nWhat I know:\n- Core-R1 is DOWN since [[2026-12-28T07:55:14+00:00]]. Neither management access nor ping answered, 2 checks in a row (RouterOS API not reachable on 127.0.9.1:8728 ([Errno 111] Connection refused)). The device may be off or cut off; this does not prove which cable failed. Last check [[2026-12-28T07:55:14+00:00]]\n- SW-1 ether1, the port towards Core-R1, was up when SW-1 was last read [[2026-12-28T07:55:14+00:00]]\n- Record changed [[2026-12-28T07:54:03+00:00]] by root: login changed.\n- Open alert since [[2026-12-28T07:55:14+00:00]]: Core-R1 does not answer. Backup: Core-R2 (127.0.9.3), HEALTHY at 07:54 UTC.\n\nWhat to do next:\n1. Ping 127.0.9.1 from SW-1, and compare the address and access list of Core-R1.\n2. On Core-R1, look at: /log print where topics~\"error|critical|interface\"; /interface print stats where running=no; /system resource print. These commands only read.\n\nBackup: Core-R2 (127.0.9.3), HEALTHY at 07:55 UTC."
+}
+
+=== SQL as the application, for the user sara (row policies)
+see tests/test_assistant.py::test_b_preference_is_personal_kept_and_used
+
+=== Update
+loaded UplinkoAgentClient-9.1.0-x64-setup.exe, 920000 bytes, SHA-256 0e900fb06b77dabf276112a05728775a2c4177700c12ba1359a38a3fff2ef652; checksum of the release is the same; the program closed itself

@@ -1,6 +1,10 @@
-# Test report of the Windows program, 1.1.0 with server 1.4.0
+# Test report of the Windows program, 1.2.0 with server 1.5.0
 
 Date: 2026-12-28
+
+1.2.0 adds the update button, voice without a network, answers with one click and the settings of the AI models. On Linux passed: 23 end-to-end tests of the program, 6 of the workflow of 1.4.0, 8 of the assistant with the update ([STATUS.md](STATUS.md)), 17 page tests, 27 tests of the shared pages, 14 Rust tests. One more Rust test loaded the published 1.1.0 installer from the real GitHub and found the right checksum. **The 1.2.0 installer has not been built yet**; GitHub builds it on Windows after the upload and there also runs the installer in the way of the update button over the open program.
+
+GitHub built, installed, started, upgraded and removed 1.1.0 on its own Windows machine and published it.
 
 1.1.0 adds the agent as the first screen and the alert notices. The 23 end-to-end tests, 6 tests of the acceptance workflow and 17 page tests passed on Linux. **The 1.1.0 installer has not been built yet**; what follows about 1.0.1 is the last build that was tested on Windows.
 

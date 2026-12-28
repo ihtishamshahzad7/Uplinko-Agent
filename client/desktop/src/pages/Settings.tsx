@@ -3,9 +3,11 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { activity, api, when } from "@web/api";
 import { useApp } from "@web/ctx";
+import { AiModels, ServerUpdate } from "@web/pages/Server";
 import { Button, Confirm, ErrorNote, Page } from "@web/ui";
 import { probe, status, type Probe } from "../bridge";
 import { syncNow, useSync } from "../sync";
+import { UpdateBox } from "../Update";
 import { ProbeResult } from "./Connect";
 
 type Sys = { version?: string; ai: { running: boolean; installed: boolean; model: string }; voice: { installed: boolean; model: string } };
@@ -19,6 +21,8 @@ export function Settings({ theme, setTheme, onChange }: { theme: string; setThem
   return (
     <Page title="Settings">
       <div className="grid gap-4 xl:grid-cols-2">
+        <UpdateBox />
+        {user.permissions.includes("system.manage") && <ServerUpdate />}
         <Box title="Server">
           <Facts rows={[["Address", <span className="font-mono text-[13px]">{st.data?.url}</span>], ["Certificate", st.data?.pin ? "Confirmed by you" : "Trusted by Windows"], ...(st.data?.pin ? [["Fingerprint (SHA-256)", <span className="font-mono text-[12px] break-all">{st.data.pin}</span>] as [string, ReactNode]] : [])]} />
           {p && <ProbeResult p={p} confirmed={!!st.data?.pin} />}<ErrorNote error={error} />
@@ -38,6 +42,7 @@ export function Settings({ theme, setTheme, onChange }: { theme: string; setThem
         <Box title="Server services">
           {sys.data ? <Facts rows={[["AI model", sys.data.ai.installed ? `${sys.data.ai.model}, ready` : sys.data.ai.running ? `${sys.data.ai.model} is not installed on the server` : "Not running on the server"], ["Speech to text", sys.data.voice.installed ? "Ready" : "Not installed on the server"]]} /> : <p className="text-muted">{sys.error ? "Not available" : "Loading…"}</p>}
         </Box>
+        {user.permissions.includes("system.manage") && <AiModels />}
         <Box title="This program">
           <Facts rows={[["Version", st.data?.version], ["Technical log", <span className="font-mono text-[12px] break-all">{st.data?.log}</span>]]} />
           <p className="text-[13px] text-muted">The log has times, request paths and results. It has no names, searches, passwords or contents.</p>

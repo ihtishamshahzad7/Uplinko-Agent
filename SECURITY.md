@@ -24,7 +24,11 @@
 - WireGuard private and preshared keys: configuration files are parsed in the browser and secrets are dropped there. The host's status reader removes them before writing.
 - Containers run without capabilities where possible, with a read-only file system, as a normal user (api, worker). The database and Ollama have no published port.
 - Backups are encrypted with AES-256.
-- Backup and restore from the web page: the web container can only leave a small request file. A host service accepts two actions and only names of existing backups. A restore needs the administrator's password again.
+- Backup and restore from the web page: the web container can only leave a small request file. A host service accepts only backup, restore, update and the loading of the models, and only names of existing backups. A restore and an update need the administrator's password again.
+- **Updates**: the server and the Windows program load only from the releases of this one project on GitHub, over HTTPS, and only a newer version. The server makes and compares a backup first. The Windows program compares the SHA-256 checksum of the installer with the one in the release.
+- **The AI model executes nothing.** It proposes steps; the server checks permissions and that every name, address and number was written by the person or is stored. Otherwise it asks. Deleting always needs a yes to the exact record.
+- **Language models outside your network** are off. If an administrator adds one, it must be marked as external, and it is left out of everything that contains records, instructions or preferences. Its key is stored encrypted and never shown.
+- Personal memory, reminders from the chat and the search index of private notes have the same database policy as private notes: only the owner can read them, not an administrator either.
 
 ## Your part
 
@@ -36,6 +40,7 @@
 ## Known, accepted risks
 
 - **The administrator sees client data**, and holds the server key that decrypts secrets. Tell your clients. Secrets protect against leaks through lists, logs, exports and the AI, not against the person who runs the server.
+- **Whoever controls the GitHub project controls the updates.** Releases are not signed with a key of their own. Protect the GitHub account with two-factor sign-in.
 - **No second factor** at sign-in yet. This matters most when the page is open to the internet.
 - **Old Cisco software.** SSH servers that offer only SHA-1 are refused on purpose. See docs/DEVICE_SETUP.md for alternatives.
 - **First contact is trusted.** The key a device shows the first time is accepted. Make the first connection over a trusted path.

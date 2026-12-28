@@ -1,5 +1,5 @@
 [Unit]
-Description=Uplinko Agent: backup and restore requests from the web page
+Description=Uplinko Agent: backup, restore and update requests from the program
 
 [Path]
 PathExists=/var/lib/uplinko-agent/control/request.json

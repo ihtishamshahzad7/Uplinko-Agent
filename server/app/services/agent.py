@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..ai_engine import agent as chat_agent
-from ..ai_engine import ollama, profile, tools
+from ..ai_engine import ollama, planner, profile, tools
 from ..auth.deps import check_group, permissions, scoped
 from ..connectors import icmp
 from ..core import aiqueue
@@ -29,13 +29,31 @@ from ..core.crypto import decrypt, encrypt
 from ..core.net import is_authorized
 from ..core.redact import has_secret, redact
 from ..database.session import session, system_session
-from ..models import AgentTask, DeviceCredential, DeviceInterface, DeviceLink, Document, Group, IpAddress, Location, NetworkDevice, Note, Secret, User, Vlan, WireguardPeer, WireguardSite, now
+from ..models import (
+    AgentTask,
+    DeviceCredential,
+    DeviceGroup,
+    DeviceInterface,
+    DeviceLink,
+    Document,
+    Group,
+    IpAddress,
+    Location,
+    NetworkDevice,
+    Note,
+    Secret,
+    User,
+    Vlan,
+    WireguardPeer,
+    WireguardSite,
+    now,
+)
 from ..monitoring import scheduler
 from ..schemas.api import DeviceIn, PeerIn, SiteIn
 from ..transmission.drafts import norm
 from ..transmission.service import find_interface, verify_group
 from ..wireguard import status as wg
-from . import answers, intake, links, records
+from . import answers, assistant, diagnose, intake, links, meaning, records, words
 from .answers import at, count, gaps
 from .audit import audit, diff, row_dict
 
@@ -44,12 +62,13 @@ LEASE = timedelta(minutes=20)
 READERS = 4
 SECOND_READING = 6.0   # seconds between two readings, so that traffic can be calculated
 UNNAMED = "name not given"
-HELP = """Write what you want in your own words. For example:
+HELP = """Write or say what you want in your own words, also several things at once. For example:
+- Create a group called Core, code C01, location Lahore. Put Core-R1 into it.
 - Add MikroTik router Core-R1 at 10.0.0.1, and then its API login
 - SW-1 port 24 is connected to Core-R1 ether2. Backup of Core-R1 is Core-R2.
 - Collect and organize all information about my network
-- Which devices are down? What is connected to Core-R1?
-- Remember that the spare router is in rack B4
+- Which devices are down? Why is SW-1 down, and what should I check?
+- Remember that the spare router is in rack B4. Remind me on Friday at 5 pm to test the generator.
 I store it on the server, read the devices, keep checking them and tell you here when one goes down. Passwords are encrypted before anything else happens."""
 
 
@@ -69,11 +88,22 @@ class Job:
         self.read: list[dict] = []
         self.verify: list[tuple[Any, int]] = []
         self.focus: int | None = None
+        self.told: list[str] = []              # what the assistant's own steps did, in sentences
+        self.plan: list[dict] = []
+        self.pending: dict = {}                # the question that stays open after this task
+        self.choices: list[str] = []
+        self.new_network = False               # this instruction created the network
+        self.confirmed = False                 # the person said yes to the question of the task before
+        self.memory = assistant.Memory()
+        self.local = now()
+        self.text = ""
         self.sources: set[str] = set()
         self.may = permissions(user)
 
     def step(self, text: str) -> None:
         self.done()
+        if self.db is not None and _cancelled(self.tid):
+            raise Stop("Stopped, as you asked. What was finished before stays saved.")
         self.steps.append({"text": text, "state": "running", "detail": ""})
         self.push()
 
@@ -101,6 +131,56 @@ class Job:
             self.verify.append((type(obj), obj.id))
 
 
+    # ---- used by the assistant's steps
+    def plan_step(self, s: Any, by: str) -> dict:
+        self.plan.append({"tool": s.tool, "args": json.loads(redact(s.model_dump_json(exclude_defaults=True, exclude={"tool"}))), "by": by, "state": "running", "result": ""})
+        _update(self.tid, plan=self.plan)
+        return self.plan[-1]
+
+    def devices(self) -> list[str]:
+        return list(self.db.scalars(select(NetworkDevice.name).where(NetworkDevice.group_id == self.g.id)))
+
+    def confirm(self, o: Any) -> None:
+        """Commits and reads the record back in a new transaction. Only then may the answer say that it is stored."""
+        model, i, name = type(o), o.id, o.name if hasattr(o, "name") else o.title
+        self.db.commit()
+        self.db.expire_all()
+        if self.db.scalar(select(model.id).where(model.id == i)) is None:
+            raise Stop(f"The database did not confirm {name}. Look at the records before you repeat the instruction.")
+        self.verify = [v for v in self.verify if v != (model, i)]
+
+    def note(self, text: str, shared: bool, scope: str, category: str, said: str = "") -> Note:
+        n = _save_note(self, text, shared, scope, category, said)
+        self.confirm(n)
+        return n
+
+    def store(self, r: intake.Read) -> list[int]:
+        return _store(self, r)
+
+    def network(self, r: intake.Read) -> None:
+        """One step for the network rules. Its report becomes a part of the answer."""
+        if r.kind in ("monitor", "unmonitor"):
+            self.told.append(_monitor(self, r, r.kind == "monitor")[1])
+            return
+        ids = _store(self, r)
+        if r.collect or ids:
+            ids = _collect(self, r, ids)
+        questions, self.questions = self.questions, []
+        self.told.append(_finish(self, r, ids)[1])
+        self.questions = questions + self.questions
+        for s in self.saved:
+            s["told"] = True
+        self.read, self.missing, self.lines, self.problems = [], [], [], []
+
+    def reply(self, question: str) -> str:
+        return _question(self, question, intake.read(question if question.rstrip().endswith("?") else question + "?", self.devices(), [self.g.name]))[1]
+
+
+def _cancelled(tid: int) -> bool:
+    with system_session() as db:
+        return bool((db.scalar(select(AgentTask.pending).where(AgentTask.id == tid)) or {}).get("stop"))
+
+
 def _update(tid: int, **values: Any) -> None:
     """Progress is written in a transaction of its own, so that it is visible while the work itself is not finished."""
     with system_session() as db:
@@ -118,6 +198,8 @@ def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tu
     if group_id is not None and here is None:
         raise HTTPException(404, "Group not found")
     name, new = intake.network_name(text, [g.name for g in visible])
+    if here and name and not new and assistant.find(db, here.id, DeviceGroup, name):
+        return here, ""  # a group inside the open network has this name
     if name:
         # The network that is open wins, then one of the same account; names can repeat between accounts.
         same = sorted((g for g in visible if norm(g.name) == norm(name) or norm(g.name) == norm(re.sub(r"\s*network$", "", name, flags=re.I))),
@@ -144,8 +226,8 @@ def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tu
     return db.get(Group, g.id), f"I created the network {g.name}."
 
 
-def submit(db: Session, user: User, g: Group, text: str, secrets: list[str], note: str, document_id: int | None) -> AgentTask:
-    t = AgentTask(group_id=g.id, owner_id=user.id, source="chat", instruction=text, sealed=encrypt(json.dumps(secrets)) if secrets else "", document_id=document_id,
+def submit(db: Session, user: User, g: Group, text: str, secrets: list[str], note: str, document_id: int | None, timezone: str = "UTC", source: str = "chat") -> AgentTask:
+    t = AgentTask(group_id=g.id, owner_id=user.id, source=source, timezone=timezone, instruction=text, sealed=encrypt(json.dumps(secrets)) if secrets else "", document_id=document_id,
                   result={"note": note} if note else {})
     db.add(t)
     db.commit()
@@ -173,7 +255,7 @@ def run(tid: int) -> None:
         t = s.get(AgentTask, tid)
         if not t:
             return
-        owner, gid, text, note, doc = t.owner_id, t.group_id, t.instruction, (t.result or {}).get("note", ""), t.document_id
+        owner, gid, text, note, doc, tz = t.owner_id, t.group_id, t.instruction, (t.result or {}).get("note", ""), t.document_id, t.timezone
         secrets, attempts = json.loads(decrypt(t.sealed)) if t.sealed else [], t.attempts
     if attempts > 3:
         _update(tid, status="failed", finished_at=now(), sealed="", answer="This instruction was interrupted three times, so it was given up. Give it again.")
@@ -186,6 +268,8 @@ def run(tid: int) -> None:
                 raise Stop("The account that gave this instruction is not active any more.")
             scoped(db, user)
             job = Job(tid, db, user, check_group(db, user, gid), secrets)
+            job.new_network = note.startswith("I created the network")
+            job.local, job.text, job.memory = now().astimezone(assistant.zone(tz)), text, assistant.recall(db, tid, user.id, gid)
             status, answer = _carry_out(job, text, doc)
     except Stop as e:
         answer = str(e)
@@ -200,29 +284,76 @@ def run(tid: int) -> None:
     result: dict = {"note": note} if note else {}
     if job:
         job.done(state="done" if status != "failed" else "failed")
-        result |= {"saved": job.saved[:300], "read": job.read, "missing": job.missing[:100], "questions": job.questions, "problems": job.problems, "focus": job.focus, "sources": sorted(job.sources)}
-    _update(tid, status=status, answer=redact((note + "\n" if note else "") + answer), result=json.loads(redact(json.dumps(result, default=str))), sealed="", finished_at=now(), lease_until=None)
+        result |= {"saved": job.saved[:300], "read": job.read, "missing": job.missing[:100], "questions": job.questions, "problems": job.problems, "focus": job.focus, "sources": sorted(job.sources), "choices": job.choices}
+    _update(tid, status=status, answer=redact((note + "\n" if note else "") + answer), result=json.loads(redact(json.dumps(result, default=str))), plan=job.plan if job else [], pending=json.loads(redact(json.dumps(job.pending))) if job else {}, sealed="", finished_at=now(), lease_until=None)
 
 
 def _carry_out(job: Job, text: str, document_id: int | None) -> tuple[str, str]:
-    db, g = job.db, job.g
+    g = job.g
     job.step("Understanding the instruction")
-    devices = list(db.scalars(select(NetworkDevice).where(NetworkDevice.group_id == g.id)))
-    r = intake.read(text, [d.name for d in devices], [g.name])
     if document_id is not None:
         return _document(job, document_id, text)
-    kinds = {"question": "a question", "collect": "collect and organize", "store": "information to store", "monitor": "monitoring", "unmonitor": "stop monitoring", "note": "a note to keep",
+    steps, text, end = assistant.continued(job, text)
+    if end:
+        job.done("the answer to my question")
+        return "completed", end
+    by = "rules"
+    if steps is None:
+        steps, text = assistant.by_rules(text, job.local, job.devices())
+    r = None
+    if text:
+        r = intake.read(text, job.devices(), [g.name])
+        only_words = r.kind == "store" and r.rest and not (r.devices or r.links or r.vlans or r.lans or r.wireguard or r.unplaced or r.collect)
+        if only_words or (r.kind == "question" and not steps and _foreign(text)):
+            more, by, r = _plan(job, text, r)
+            steps += more
+    if steps:
+        _update(job.tid, kind="workflow" if len(steps) > 1 or r else steps[0].tool[:12])
+        job.done(f"{'the AI model planned' if by == 'model' else 'understood'} {count(len(steps) + bool(r), 'step')}, network {g.name}")
+        # What others refer to is created first; what refers to devices comes after them.
+        first = [s for s in steps if s.tool.startswith("create_")]
+        job.step("Carrying out the steps")
+        assistant.run(job, first, by, text or job.text)
+        status = "completed"
+        if r:
+            mine, job.questions = job.questions, []
+            status, answer = _network(job, text, r)   # its report holds its own questions
+            for s in job.saved:
+                s["told"] = True
+            job.told.append(answer)
+            theirs, job.questions = job.questions, mine
+            if job.steps[-1]["state"] != "running":
+                job.step("Carrying out the remaining steps")
+        assistant.run(job, [s for s in steps if s not in first], by, text or job.text)
+        job.done()
+        asked = job.questions
+        out = [*job.told, *([f"Please note: {p}" for p in job.problems] if not r else [])]
+        if asked:
+            out.append("I need to know:\n" + "\n".join(f"- {q}" for q in asked) if len(asked) > 1 or out else asked[0])
+        if r:
+            job.questions = [*theirs, *asked]
+        return "partial" if job.questions or status != "completed" or job.problems else "completed", "\n\n".join(x for x in out if x)
+    return _network(job, text, r)
+
+
+def _network(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
+    g = job.g
+    kinds = {"question": "a question", "collect": "collect and organize", "store": "information to store", "monitor": "monitoring", "unmonitor": "stop monitoring", "note": "something to remember",
              "config": "a device configuration", "rename": "rename a device"}
-    _update(job.tid, kind=r.kind[:12])
+    if not job.told:
+        _update(job.tid, kind=r.kind[:12])
+    job.plan.append({"tool": r.kind, "args": {}, "by": "rules", "state": "done", "result": ""})
     job.done(f"{kinds.get(r.kind, 'a request')}, network {g.name}")
     if r.kind == "help":
         return "completed", HELP
     if r.kind == "refuse":
         return "completed", "I did not do this. I only read devices: I never change a configuration, restart a device or move traffic. Make the change yourself; I will notice the result at the next check."
     if r.kind == "delete":
-        return "completed", "Nothing was deleted. I do not delete records from the chat, because that cannot be undone. Open the record in the menu on the left and delete it there."
+        return "partial", "Nothing was deleted. Tell me exactly what: Delete the device SW-1, or: Delete the group KT. I ask once more before I delete it."
     if r.kind == "question":
         return _question(job, text, r)
+    if r.kind == "store" and len(r.rest) and not (r.devices or r.links or r.vlans or r.lans or r.wireguard or r.unplaced or r.collect):
+        return _fact(job, r)
     job.need("records.write", "change this network")
     if r.kind == "rename":
         return _rename(job, *r.rename)
@@ -242,6 +373,54 @@ def _carry_out(job: Job, text: str, document_id: int | None) -> tuple[str, str]:
     return _finish(job, r, ids)
 
 
+def _foreign(text: str) -> bool:
+    """Words that the English rules cannot read."""
+    return bool(re.search(r"[\u0600-\u06FF\u0900-\u097F]", text))
+
+
+def _plan(job: Job, text: str, r: intake.Read) -> tuple[list, str, intake.Read | None]:
+    """Free words that the rules do not know: the AI model proposes steps. Without a model a fact is kept, and anything else is asked about."""
+    if len(text) > 1500 or "assistant.use" not in job.may or not _model_ready():
+        return [], "rules", r
+    job.detail("the AI model is planning")
+    history = "\n".join(f"Before, the person said: {t.instruction[:200]}\nYou answered: {(t.answer or '')[:300]}" for t in reversed(job.memory.recent[:3]))
+    job.db.commit()
+    try:
+        with aiqueue.model.turn(job.user.id):
+            p = planner.propose(text, assistant.context(job.db, job.g), "; ".join(n.body[:160] for n in assistant.preferences(job.db, job.user.id)), job.local, history)
+    except (ollama.AIError, HTTPException) as e:
+        log.warning("Task %s: no plan (%s)", job.tid, getattr(e, "detail", e))
+        return [], "rules", r
+    if not p.steps:
+        return [], "rules", r
+    if all(s.tool == "answer" for s in p.steps) and len(p.steps) == 1:
+        question = p.steps[0].text or text
+        return [], "model", intake.read(question if question.rstrip().endswith("?") else question + "?", job.devices(), [job.g.name])
+    job.sources.add("AI model, checked against your words")
+    return p.steps, "model", None
+
+
+def _fact(job: Job, r: intake.Read) -> tuple[str, str]:
+    """Words that hold no network record. A plain statement is remembered. A request that is not understood is asked about, never kept as a note."""
+    text = "\n".join(r.rest)
+    statement = len(text.split()) >= 4 and not words.REQUEST.search(text) and re.search(r"\b(?:is|are|was|were|has|have|had|will|needs?|works?|lives?|uses?|runs?|comes?|goes|costs?|starts?|ends?|belongs?|hai|hain|tha|thi|ho|[a-z]{3,}ed)\b|\d", text, re.I)
+    if not statement:
+        assistant.ask(job, "I am not sure what you want me to do, so I changed nothing. Say it in another way, for example:\n  Create a group called …\n  Add MikroTik router … at 10.0.0.1\n  Why is … down?\n  Remind me tomorrow at 9 am to …\nIf it is only something to keep, say: Save it as a note.",
+                      {"type": "note", "text": text}, ["Save it as a note"])
+        return "partial", job.questions[-1]
+    if intake._OBJECTS.search(text) and len(text) > 25 and "assistant.use" in job.may and _model_ready():
+        job.need("records.write", "change this network")
+        _store(job, r)
+        return _finish(job, r, [])
+    job.step("Remembering it")
+    scope, category = words.category(text)
+    if r.shared:
+        scope = "network" if scope == "personal" else scope
+    assistant.run(job, [planner.Step(tool="remember", text=text, scope=scope, category=category)], "rules", text)
+    job.done("saved and read back from the database")
+    return "completed", "\n".join(job.told)
+
+
 # ---------------------------------------------------------------- questions
 def _question(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
     db, g = job.db, job.g
@@ -251,6 +430,19 @@ def _question(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
         d = db.get(NetworkDevice, last.result.get("focus")) if last and last.result.get("focus") else None
         if d and d.group_id == g.id:
             r.names = [d.name]
+    if hit := assistant.answer(db, g, job.user.id, text) if not r.names else None:
+        job.focus = hit[1]
+        job.sources.add("stored records")
+        job.done("found in the stored records")
+        return "completed", hit[0]
+    if diagnose.WHY.search(text) and (r.names or r.types or re.search(r"\b(?:network|down|slow|problems?|offline|masla|wrong|everything|health)\b", text, re.I)):
+        rows = list(db.scalars(select(NetworkDevice).where(NetworkDevice.group_id == g.id).order_by(NetworkDevice.name)))
+        named = [d for d in rows if d.name in r.names]
+        if named or rows:
+            job.done("comparing states, connections, ports and changes")
+            job.focus = named[0].id if named else None
+            job.sources.add("stored records and their history")
+            return "completed", _explain(job, text, "\n\n".join(diagnose.device(db, d) for d in named[:3]) if named else diagnose.network(db, g, [d for d in rows if not r.types or d.device_type in r.types]))
     if not r.names and (hit := _notes(db, g.id, text, exact=True)):
         job.sources.add("your notes and documents")
         job.done("found in notes and documents")
@@ -270,14 +462,37 @@ def _question(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
         ctx = tools.Ctx(db, job.user, g.id)
         db.commit()
         try:
+            history = [m for t in reversed(job.memory.recent[:3]) for m in ({"role": "user", "content": t.instruction}, {"role": "assistant", "content": t.answer or ""})]
             with aiqueue.model.turn(job.user.id):
-                a = chat_agent.ask(ctx, g, text, [])
+                a = chat_agent.ask(ctx, g, text, history, "; ".join(n.body[:200] for n in assistant.preferences(db, job.user.id)))
             job.sources.add("AI model with stored records" if a.get("grounded") else "AI model, general knowledge")
             job.done("answered" if a.get("grounded") else "answered without a stored record")
             return "completed", a["answer"] if a.get("grounded") else f"I have no stored record about this. General knowledge of the AI model, not checked and not about your network:\n{a['answer']}"
         except (ollama.AIError, HTTPException) as e:
             job.done(str(getattr(e, "detail", e)), "failed")
     return "completed", "I have nothing stored about this, and I do not guess. Tell me the information and I will keep it."
+
+
+def _explain(job: Job, question: str, findings: str) -> str:
+    """The findings are the answer. If the AI model is there, it may add an explanation in the way the person prefers; the findings always stay below it."""
+    prefs = "; ".join(n.body[:200] for n in assistant.preferences(job.db, job.user.id))
+    if "assistant.use" not in job.may or not _model_ready():
+        return findings
+    job.step("The AI model explains the findings")
+    job.db.commit()
+    try:
+        with aiqueue.model.turn(job.user.id):
+            text = ollama.chat([{"role": "system", "content": "You explain findings about a network to an engineer. Use only the findings. Add no device, address, number or cause that is not in them. Say what is certain and what is not. At most 6 sentences, English." + (f" The person's preferences: {prefs}" if prefs else "")},
+                                {"role": "user", "content": f"Question: {question}\n\nFindings:\n{findings[:6000]}"}])["content"].split("</think>")[-1].strip()
+    except (ollama.AIError, HTTPException) as e:
+        job.done(str(getattr(e, "detail", e)), "failed")
+        return findings
+    if not text or chat_agent.unknown_facts(text, findings + question):
+        job.done("not used: it contained something that is not in the findings", "failed")
+        return findings
+    job.sources.add("AI model, explanation of these findings")
+    job.done()
+    return f"{text}\n\n{findings}"
 
 
 STOPWORDS = {"what", "which", "where", "when", "who", "how", "is", "are", "was", "the", "a", "an", "my", "our", "of", "in", "on", "at", "to", "for", "do", "does", "did", "you", "know", "about", "me", "tell", "show", "give", "have", "has", "i", "it", "that", "this", "and",
@@ -299,6 +514,8 @@ def _notes(db: Session, gid: int, text: str, exact: bool = False) -> str:
         score = sum(w in body or w.rstrip("s") in body for w in words) / len(words)
         if score >= (0.5 if len(words) > 1 and not exact else 1):
             hits.append((score, x))
+    if not exact and (not hits or max(s for s, _ in hits) < 1):
+        hits += [(0.9, x) for x in meaning.search(db, gid, text, 3) if not any(y["kind"] == x["kind"] and y["id"] == x["id"] for _, y in hits)]
     if not hits:
         return ""
     best = max(s for s, _ in hits)
@@ -401,6 +618,11 @@ def _device(job: Job, x: intake.Dev, room: list[int | None]) -> int | None:
     if x.other_type and d.custom.get("Type") != x.other_type:
         d.custom = {**d.custom, "Type": x.other_type}
     has_login = db.scalar(select(DeviceCredential).where(DeviceCredential.device_id == d.id))
+    if not new and x.extra and x.secret is None and not x.vendor and d.vendor != "other":
+        y = intake.Dev(vendor=d.vendor)   # the kind of device is known from before, so the login can be used the right way
+        intake.access(x.text, y)
+        if y.secret is not None:
+            x.method, x.username, x.secret, x.privacy, x.options, x.extra, x.port, x.assumed_method = d.access_method if d.access_method in ("api", "api-ssl", "ssh") else y.method, y.username, y.secret, y.privacy, y.options, y.extra, y.port, y.assumed_method
     vendor = values.get("vendor") or d.vendor
     waiting = None
     if x.secret is None and not has_login and vendor != "other" and (waiting := db.scalar(select(Secret).where(Secret.group_id == g.id, Secret.name == f"{d.name} login", Secret.source == "chat"))):
@@ -409,6 +631,7 @@ def _device(job: Job, x: intake.Dev, room: list[int | None]) -> int | None:
     login = job.secrets[x.secret - 1] if x.secret is not None and x.secret <= len(job.secrets) else decrypt(waiting.secret_enc) if waiting and x.method else ""
     method = x.method
     if method and method != "ping" and not login and not has_login:
+        job.pending = job.pending or {"type": "device", "name": d.name}
         job.questions.append(f"What is the {'SNMP community' if method in ('snmp', 'snmpv1') else 'user and password'} of {d.name} for {method.upper()}? Without it I cannot read the device.")
         method = ""
     if method:
@@ -458,6 +681,8 @@ def _device(job: Job, x: intake.Dev, room: list[int | None]) -> int | None:
         if "secrets.use" in job.may and n <= len(job.secrets):
             _vault(job, f"{d.name} {what}", "snmp_community" if "SNMP" in what else "password", user, job.secrets[n - 1])
             if vendor == "other" and not method:
+                job.pending = job.pending or {"type": "device", "name": d.name}
+                job.choices = job.choices or ["MikroTik", "Cisco", "Huawei"]
                 job.questions.append(f"What kind of device is {d.name}: MikroTik, Cisco or Huawei? I saved the login encrypted and can use it as soon as I know.")
     readable = bool(d.mgmt_address and d.access_method != "none" and (d.access_method == "ping" or has_login))
     if readable and (method or endpoint):
@@ -756,20 +981,24 @@ def _wireguard(job: Job, r: intake.Read) -> None:
     job.lines.append("I can watch a tunnel only if it ends on this Uplinko server. Set it up there with: sudo uplinko-agent wireguard")
 
 
-def _save_note(job: Job, text: str, shared: bool) -> None:
+def _save_note(job: Job, text: str, shared: bool, scope: str = "", category: str = "", said: str = "") -> Note:
     text = text.strip()
     if has_secret(text) or intake.MARKER.search(text):
         text = intake.MARKER.sub("[removed]", redact(text))
     old = job.db.scalar(select(Note).where(Note.group_id == job.g.id, Note.owner_id == job.user.id, Note.body == text).limit(1))
     if old:
         job.keep(old, "note", old.title, "already stored")
-        return
+        return old
+    if not scope:
+        scope, category = words.category(text)
     title = text.splitlines()[0]
-    n = Note(group_id=job.g.id, owner_id=job.user.id, title=title if len(title) <= 80 else title[:79].rstrip() + "…", body=text, tags=[], private=not shared, source="chat", source_ref=f"Instruction {job.tid}")
+    n = Note(group_id=job.g.id, owner_id=job.user.id, title=title if len(title) <= 80 else title[:79].rstrip() + "…", body=text, tags=[], private=not shared, scope=scope if not shared or scope != "personal" else "network", category=category, source="chat", source_ref=f"Instruction {job.tid}",
+             custom={"Your words": redact(said)[:2000]} if said and norm(said) != norm(text) else {})
     job.db.add(n)
     job.db.flush()
     audit(job.db, job.user, "create", n, after=row_dict(n))
     job.keep(n, "note", n.title, "saved", "everyone in this network can read it" if shared else "only you can read it")
+    return n
 
 
 def _note(job: Job, r: intake.Read) -> tuple[str, str]:
@@ -789,7 +1018,7 @@ def _note(job: Job, r: intake.Read) -> tuple[str, str]:
     s = job.saved[-1]
     if s["action"] == "already stored":
         return "completed", "This was already stored. I made no second copy."
-    extra = " No reminder was set; that is done on the Reminders page." if re.match(r"to\s", text, re.I) else ""
+    extra = " No reminder was set. For that, say: Remind me tomorrow at 9 am to …" if re.match(r"to\s", text, re.I) else ""
     return "completed", f"Saved: “{s['name']}”. " + ("Everyone who may see this network can read it." if r.shared else "Only you can read it in the program. To share it, say: Remember for everyone that …") + extra
 
 
@@ -995,10 +1224,10 @@ def _finish(job: Job, r: intake.Read, ids: list[int]) -> tuple[str, str]:
     if failed:
         out.append("Not read:")
         out += [f"- {x['device']}: {x['reason'].rstrip('.')}" for x in failed[:40]]
-    kept = [s for s in job.saved if s["action"] != "already stored" and s["action"] != "discovered"]
+    kept = [s for s in job.saved if s["action"] not in ("already stored", "discovered") and not s.get("told")]
     if kept and not (r.collect and not r.devices and not r.links and not r.rest):
         out.insert(0, "Saved:\n" + "\n".join(f"- {s['kind']} {s['name']}" + (f" ({s['detail']})" if s["detail"] else "") + (", updated" if s["action"] == "updated" else "") for s in kept[:60]))
-    same = [s for s in job.saved if s["action"] == "already stored"]
+    same = [s for s in job.saved if s["action"] == "already stored" and not s.get("told")]
     if same:
         out.append(f"Already stored, no second copy made: {', '.join(s['name'] for s in same[:12])}" + (f" and {len(same) - 12} more" if len(same) > 12 else ""))
     if new := [s for s in job.saved if s["action"] == "discovered"]:
@@ -1024,6 +1253,8 @@ def _finish(job: Job, r: intake.Read, ids: list[int]) -> tuple[str, str]:
         out += ["I need to know:"] + [f"- {q}" for q in dict.fromkeys(job.questions)]
     if len(rows) == 1:
         job.focus = rows[0].id
+    if not out and job.new_network:
+        return "completed", f"{g.name} is empty and ready. Tell me its first device, for example: Add MikroTik router Core-R1 at 10.0.0.1, and then its API login"
     if not out:
         return "partial", "I did not find anything to store in this. " + HELP
     return "partial" if failed or job.questions or job.problems or job.missing else "completed", "\n".join(out)

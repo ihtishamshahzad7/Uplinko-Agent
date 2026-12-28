@@ -4,7 +4,7 @@ A self-hosted network intelligence agent for ISP and enterprise networks. It lea
 
 It only reads. There is no code path that changes a router or switch, or moves traffic to a backup link.
 
-**Tell the agent** what you have and what you want, in one sentence: "Add MikroTik router Core-R1 at 10.0.0.1, API user monitor password …", "Collect and organize all information about my network", "Which devices are down?". It stores, reads, watches and answers. What was tested is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+**Tell the agent** what you have and what you want, typed or spoken: "Create a group called Core, code C01, location Lahore. Add MikroTik router Core-R1 at 10.0.0.1, API user monitor password …, and put it into that group", "Why is SW-1 down?", "Remember that I prefer short reports". It carries out the steps, asks when something is unclear, watches, explains and reminds. **What works, what is partial and what is missing: [docs/STATUS.md](docs/STATUS.md).**
 
 ## Install on Ubuntu Server 24.04
 
@@ -34,7 +34,7 @@ With a domain name that points to the server, add `--domain noc.your-domain.com 
 
 ## Windows program
 
-**Uplinko Agent Client** is the same workspace as a Windows program, with onboarding from documents, backup intelligence and automatic synchronisation. Download `UplinkoAgentClient-…-x64-setup.exe` from the [Releases](../../releases) page and install it. It needs server 1.3.0 or newer. On the server, `sudo uplinko-agent client-access` shows the address and the certificate fingerprint for the first connection. See [docs/DESKTOP_CLIENT.md](docs/DESKTOP_CLIENT.md).
+**Uplinko Agent Client** is the same workspace as a Windows program, with onboarding from documents, backup intelligence and automatic synchronisation. Download `UplinkoAgentClient-…-x64-setup.exe` from the [Releases](../../releases) page and install it. It updates itself with one click under Settings. It needs server 1.4.0 or newer, better 1.5.0. On the server, `sudo uplinko-agent client-access` shows the address and the certificate fingerprint for the first connection. See [docs/DESKTOP_CLIENT.md](docs/DESKTOP_CLIENT.md).
 
 ## What a status means
 
@@ -55,11 +55,14 @@ Separately, each record is **Learned** (a person gave it), **Unverified** (incom
 sudo uplinko-agent status        # health of every part
 sudo uplinko-agent logs worker   # or api, web, db, ollama
 sudo uplinko-agent backup
+sudo uplinko-agent rollback      # back to the version before the last upgrade
+sudo uplinko-agent benchmark     # test the AI models on this server
 sudo uplinko-agent help
 ```
 
 ## Documentation
 
+- [Status: working, partial, missing; upgrade and rollback](docs/STATUS.md)
 - [Protocols, service checks, certificates and logs](docs/PROTOCOLS.md)
 - [Windows program: install, use, build, release](docs/DESKTOP_CLIENT.md), [its API matrix](docs/CLIENT_API_MATRIX.md), [its test report](docs/CLIENT_TEST_REPORT.md)
 - [Client accounts and what a client can do](docs/CLIENT_ACCOUNTS.md)

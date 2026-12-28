@@ -1,5 +1,7 @@
 # Uplinko Agent V50: gap report after version 1.3.1
 
+> **For 1.5.0 see [STATUS.md](STATUS.md).** It adds personal memory, search by meaning, groups, planning and open questions.
+
 > **Update, 28 December 2026, version 1.4.0.** The instruction workflow was built by direct order and is described in [ACCEPTANCE.md](ACCEPTANCE.md). It also closes these points of section 3: private notes, links between devices as records, the question about a port that is already used, recognising what an instruction wants, and alerts outside the page "Alerts". The tables below still show 1.3.1. **Decision 2 has changed: no Telegram or other outside service; alerts stay inside the program.**
 
 Date: 27 December 2026. Source: server 1.3.1 and Windows client 1.0.1. The first edition of this report audited 1.3.0; this one records the correction of its four broken points. Phase 1 has not been started.

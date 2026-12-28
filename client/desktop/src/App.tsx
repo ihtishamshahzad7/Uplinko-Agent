@@ -31,6 +31,7 @@ import { Onboarding } from "./pages/Onboarding";
 import { Settings } from "./pages/Settings";
 import { SignIn } from "./pages/SignIn";
 import { startSync, stopSync, syncNow, useSync } from "./sync";
+import { UpdateNotice } from "./Update";
 import { dropAll, resume, useUploads } from "./uploads";
 
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -126,6 +127,7 @@ export function App() {
         <main className="min-w-0 overflow-y-auto px-7 py-5" key={group?.id ?? 0}>
           {!s.online && <div className="mb-4"><Note tone="error">No connection to the server{s.since && ` since ${s.since.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`}. {s.last ? `You see the data of ${s.last.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}. ` : ""}Changes cannot be saved until it is back; uploads wait.</Note></div>}
           {s.tooOld && <div className="mb-4"><Note tone="warn">The server does not know the synchronisation that this program needs. Ask the administrator to upgrade it to 1.4.0 or newer.</Note></div>}
+          <UpdateNotice />
           <AlertNotice open={(id) => { ctx.setGroup(id); nav("/alerts"); }} />
           {fileNote && <div className="mb-4"><Note tone={fileNote.ok ? "ok" : "error"}>{fileNote.text}</Note></div>}
           {here && here[1].length > 1 && <nav aria-label={here[0]} className="mb-5 flex flex-wrap gap-1 border-b border-line">{here[1].map(([to, t]) => <NavLink key={to} to={to} className={`-mb-px border-b-2 px-3 py-2 ${under(loc.pathname, to) ? "border-ink font-semibold" : "border-transparent text-muted hover:text-ink"}`}>{t}</NavLink>)}</nav>}

@@ -11,7 +11,7 @@ A Windows program for the clients of an Uplinko Agent server. It contains no dat
 
 Unattended: `UplinkoAgentClient-…-x64-setup.exe /S`
 
-**Upgrade**: open the newer installer. An older version cannot be installed over a newer one. **Uninstall**: Windows Settings, Apps. This also removes the session from the Windows Credential Manager. Data on the server is not touched.
+**Update**: from 1.2.0 on with one click under **Settings, Program version**, or with the notice at the top of a page. Before that, open the newer installer once. An older version cannot be installed over a newer one. **Uninstall**: Windows Settings, Apps. This also removes the session from the Windows Credential Manager. Data on the server is not touched.
 
 ## First use
 
@@ -72,7 +72,7 @@ On your own Windows computer (Node.js 22, Rust, Visual Studio Build Tools with C
 
 ## Known limitations
 
-- Administration (client accounts, staff users, approval of addresses, server backup) stays in the browser client.
+- Administration (client accounts, staff users, approval of addresses, backups and restore) stays in the browser client.
 - A scanned PDF is stored but not read, because there is no text recognition. Pictures and drawings are stored only.
 - The AI reads at most the first 12,000 characters of a text at once and says so.
 - A session ends after the time set on the server (12 hours by default); then you sign in again.

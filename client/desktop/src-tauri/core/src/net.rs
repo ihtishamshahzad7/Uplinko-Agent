@@ -155,16 +155,23 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+/// The certificate check of Windows, or exactly the confirmed certificate.
+#[allow(clippy::type_complexity)]
+pub fn tls(pin: Option<String>) -> Result<(rustls::ClientConfig, Arc<Mutex<Option<Seen>>>), String> {
+    let p = provider();
+    let system = rustls_platform_verifier::Verifier::new(p.clone()).map_err(|e| format!("The certificate check of this computer is not available: {e}"))?;
+    let seen = Arc::new(Mutex::new(None));
+    let v = Verifier { system: Arc::new(system), pin, seen: seen.clone() };
+    let mut c = rustls::ClientConfig::builder_with_provider(p).with_safe_default_protocol_versions().map_err(|e| e.to_string())?
+        .dangerous().with_custom_certificate_verifier(Arc::new(v)).with_no_client_auth();
+    c.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok((c, seen))
+}
+
 impl Http {
     pub fn new(base: Url, pin: Option<String>) -> Result<Self, String> {
-        let p = provider();
-        let system = rustls_platform_verifier::Verifier::new(p.clone()).map_err(|e| format!("The certificate check of this computer is not available: {e}"))?;
-        let seen = Arc::new(Mutex::new(None));
         let pinned = pin.is_some();
-        let v = Verifier { system: Arc::new(system), pin, seen: seen.clone() };
-        let mut tls = rustls::ClientConfig::builder_with_provider(p).with_safe_default_protocol_versions().map_err(|e| e.to_string())?
-            .dangerous().with_custom_certificate_verifier(Arc::new(v)).with_no_client_auth();
-        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let (tls, seen) = tls(pin)?;
         let client = Client::builder().tls_backend_preconfigured(tls).https_only(true).redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8)).pool_idle_timeout(Duration::from_secs(50)).tcp_keepalive(Duration::from_secs(30))
             .user_agent("UplinkoAgentClient").build().map_err(|e| e.to_string())?;

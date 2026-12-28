@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -7,6 +7,7 @@ use uplinko_client_core::net::{self, Answer, Call, Cookie, Failure, Http, Probe}
 use serde::Serialize;
 use serde_json::{json, Value};
 use uplinko_client_core::store::{self, Connection, Log, Session};
+use uplinko_client_core::update::{self, Release, Source};
 use uplinko_client_core::{key_ok, safe_name};
 use tauri::{ipc, AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -22,6 +23,8 @@ struct Core {
     dir: PathBuf,
     inner: Mutex<Inner>,
     pending: AtomicU32,
+    updating: AtomicBool,
+    progress: AtomicU64,
     log: Log,
 }
 
@@ -55,7 +58,7 @@ impl Core {
         let connection = store::read_connection(&dir);
         let http = connection.as_ref().and_then(|c| Http::new(net::origin(&c.url).ok()?, c.pin.clone()).ok());
         let session = connection.as_ref().and_then(|c| store::read_session(&c.url));
-        Self { log: Log::new(&dir), dir, pending: AtomicU32::new(0), inner: Mutex::new(Inner { connection, http, stored: session.is_some(), session }) }
+        Self { log: Log::new(&dir), dir, pending: AtomicU32::new(0), updating: AtomicBool::new(false), progress: AtomicU64::new(0), inner: Mutex::new(Inner { connection, http, stored: session.is_some(), session }) }
     }
 
     fn status(&self) -> Status {
@@ -218,6 +221,71 @@ fn attention(window: tauri::WebviewWindow) {
     }
 }
 
+/// Where updates come from. The debug build of the automated tests may name a server of its own; the product cannot.
+fn source() -> Source {
+    match std::env::var("UPLINKO_TEST_RELEASES").ok().filter(|_| cfg!(debug_assertions)) {
+        Some(f) => {
+            let v = std::fs::read_to_string(f).unwrap_or("https://127.0.0.1:9".into());
+            let (url, pin) = v.split_once('|').unwrap_or((&v, ""));
+            Source { api: format!("{url}/releases"), files: format!("{url}/download"), pin: Some(pin.to_string()) }
+        }
+        None => Source::default(),
+    }
+}
+
+/// The newer version on GitHub, or nothing if this one is the newest.
+#[tauri::command]
+async fn update_check(core: State<'_, Core>) -> Result<Option<Release>, String> {
+    let r = update::newest(&source(), env!("CARGO_PKG_VERSION")).await;
+    core.log.line("UPDATE", "/check", match &r { Ok(Some(v)) => &v.version, Ok(None) => "newest", Err(_) => "failed" }, 0);
+    r
+}
+
+/// Bytes that are loaded so far.
+#[tauri::command]
+fn update_progress(core: State<'_, Core>) -> u64 {
+    core.progress.load(Ordering::Relaxed)
+}
+
+/// Loads the installer, checks it, starts it and closes this program. The installer starts the new version by itself.
+#[tauri::command]
+async fn update_install(version: String, app: AppHandle, core: State<'_, Core>) -> Result<(), String> {
+    if core.pending.load(Ordering::Relaxed) > 0 {
+        return Err("Uploads are still running. Update when they are finished.".into());
+    }
+    if core.updating.swap(true, Ordering::SeqCst) {
+        return Err("The update is running already".into());
+    }
+    core.progress.store(0, Ordering::Relaxed);
+    let r = install(&version, &core).await;
+    core.updating.store(false, Ordering::SeqCst);
+    core.log.line("UPDATE", "/install", if r.is_ok() { "started" } else { "failed" }, 0);
+    r?;
+    app.exit(0);
+    Ok(())
+}
+
+async fn install(version: &str, core: &Core) -> Result<(), String> {
+    let newest = update::newest(&source(), env!("CARGO_PKG_VERSION")).await?.ok_or("This program is already the newest version")?;
+    if newest.version != version {
+        return Err(format!("Version {} has been published in the meantime. Check again.", newest.version));
+    }
+    let data = update::fetch(&source(), version, &core.progress).await?;
+    let dir = std::env::temp_dir().join(format!("uplinko-update-{}-{}", std::process::id(), store::now()));
+    std::fs::create_dir(&dir).map_err(|_| "The update could not be written to the temporary folder".to_string())?;
+    let file = dir.join(update::installer(version));
+    std::fs::write(&file, data).map_err(|_| "The update could not be written to the temporary folder".to_string())?;
+    if let Some(note) = std::env::var_os("UPLINKO_TEST_UPDATE").filter(|_| cfg!(debug_assertions)) {
+        return std::fs::write(note, file.display().to_string()).map_err(|e| e.to_string());
+    }
+    if !cfg!(windows) {
+        return Err("The installer is a Windows program".into());
+    }
+    // Shows only its progress, keeps the settings, and starts the new version at the end.
+    std::process::Command::new(&file).args(["/P", "/R", "/UPDATE"]).spawn().map_err(|_| "Windows did not start the installer. A security program may have stopped it.".to_string())?;
+    Ok(())
+}
+
 fn config_dir() -> Option<PathBuf> {
     // The same place that Tauri uses for this identifier.
     let base = if cfg!(windows) { std::env::var_os("APPDATA").map(PathBuf::from) } else {
@@ -260,7 +328,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![status, probe, connect, disconnect, api, upload, download, pending, attention])
+        .invoke_handler(tauri::generate_handler![status, probe, connect, disconnect, api, upload, download, pending, attention, update_check, update_progress, update_install])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }

@@ -1,5 +1,20 @@
 # Release notes
 
+## 1.5.0 (2026-12-28)
+
+**The agent acts, asks and explains.** Upgrading keeps all data; migration `0007` adds two tables and some columns, and `sudo uplinko-agent rollback` goes back. Details and what is still missing: [docs/STATUS.md](docs/STATUS.md).
+
+- **Corrected: voice.** In all earlier versions every recording was refused, because two libraries did not fit together. WAV, MP3, M4A, OGG and WebM are read now, and each problem has its own message
+- **Corrected: a request is never kept as a note.** What is not understood is asked about
+- Groups of devices with code, description, location, organization and parent group; sites and organizations; putting devices into them
+- Several instructions in one message become one plan with steps. A question that is open is answered by the next message or a click, also after a restart. A running task can be stopped
+- "that site", "the new switch", "them" are understood from the last instructions; if more than one fits, the agent asks
+- Personal, organizational and network memory. Preferences belong to one person and are used in later answers. Reminders and deleting (after a yes) in the chat
+- "Why is … down?", "What is wrong with my network?": cause, evidence, how sure, next checks
+- The AI model plans free wording, also in Urdu script. The server carries out only values that you wrote or that are stored
+- Several AI models in order, with test and fallback; search by meaning with a local model; `sudo uplinko-agent benchmark`
+- **Update button**: the Windows program (1.2.0) updates itself, and administrators update the server from it
+
 ## 1.4.0 (2026-12-28)
 
 **The agent.** One place for instructions, information to store and questions, in the Windows program (1.1.0) and in the browser. Upgrading keeps all data; migration `0006` adds two tables and one column.

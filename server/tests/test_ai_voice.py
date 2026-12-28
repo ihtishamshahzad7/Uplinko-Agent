@@ -100,7 +100,7 @@ def test_all_tools_run_and_are_audited(login, world, ai, monkeypatch):
     c = login("eng_a")
     c.post(f"/api/transmissions?group_id={world['a']}", json=draft())
     args = {"search_client": {"query": "azam"}, "get_client_details": {"client": "Azam Fiber"}, "get_device_status": {"device": "MikroTik-1"},
-            "get_interface_status": {"device": "MikroTik-1"}, "get_interface_traffic": {"device": "MikroTik-1"}, "get_vlan_information": {"vlan": 100}, "validate_transmission": {"client": "Azam Fiber"},
+            "get_interface_status": {"device": "MikroTik-1"}, "get_device_card": {"device": "MikroTik-1"}, "get_interface_traffic": {"device": "MikroTik-1"}, "get_vlan_information": {"vlan": 100}, "validate_transmission": {"client": "Azam Fiber"},
             "get_primary_transmission": {"client": "Azam Fiber"}, "get_backup_transmission": {"client": "Azam Fiber"},
             "check_failover": {"client": "Azam Fiber"}, "changes_since_healthy": {"client": "Azam Fiber"}, "list_transmissions": {"location": "Wazirabad"},
             "search_information": {"query": "fiber"}, "prepare_voice_record": {"text": EN}}

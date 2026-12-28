@@ -9,7 +9,7 @@ from ..auth.deps import DB, Viewer, check_group, owned
 from ..core.once import OnceRoute
 from ..core.ratelimit import limiter
 from ..core.redact import take_secrets
-from ..models import AgentTask, Document, Group
+from ..models import AgentTask, Document, Group, now
 from ..schemas.api import In
 from ..services import agent
 
@@ -20,10 +20,12 @@ class InstructionIn(In):
     text: str = Field("", max_length=50_000)
     group_id: int | None = None      # empty: the agent finds or creates the network
     document_id: int | None = None
+    timezone: str = Field("UTC", max_length=64)   # of the person, for "tomorrow at 9"
+    spoken: bool = False                          # the words come from the speech recognition
 
 
 def shown(t: AgentTask, group: str) -> dict:
-    return {"id": t.id, "group_id": t.group_id, "group": group, "instruction": t.instruction, "status": t.status, "kind": t.kind, "steps": t.steps, "answer": t.answer, "result": t.result,
+    return {"id": t.id, "group_id": t.group_id, "group": group, "instruction": t.instruction, "status": t.status, "kind": t.kind, "steps": t.steps, "answer": t.answer, "result": t.result, "plan": t.plan, "source": t.source,
             "document_id": t.document_id, "created_at": t.created_at, "started_at": t.started_at, "finished_at": t.finished_at}
 
 
@@ -46,7 +48,7 @@ def give(body: InstructionIn, db: DB, user: Viewer) -> dict:
         g, note, text = check_group(db, user, d.group_id), "", text or f"Organize the document {d.filename}"
     else:
         g, note = agent.choose_group(db, user, text, body.group_id)
-    t = agent.submit(db, user, g, text, secrets, note, body.document_id)
+    t = agent.submit(db, user, g, text, secrets, note, body.document_id, body.timezone, "voice" if body.spoken else "chat")
     return shown(t, g.name)
 
 
@@ -67,4 +69,18 @@ def task(tid: int, db: DB, user: Viewer) -> dict:
     t = db.get(AgentTask, tid)
     if not t or t.owner_id != user.id:
         raise HTTPException(404, "Instruction not found")
+    return shown(t, check_group(db, user, t.group_id).name)
+
+
+@router.post("/agent/tasks/{tid}/cancel")
+def cancel(tid: int, db: DB, user: Viewer) -> dict:
+    """A waiting instruction is taken back. A running one stops before its next step; what was already confirmed stays."""
+    t = db.scalar(select(AgentTask).where(AgentTask.id == tid, AgentTask.owner_id == user.id).with_for_update())
+    if not t:
+        raise HTTPException(404, "Instruction not found")
+    if t.status == "pending":
+        t.status, t.answer, t.sealed, t.finished_at = "cancelled", "Taken back before it began. Nothing was changed.", "", now()
+    elif t.status == "running":
+        t.pending = {**(t.pending or {}), "stop": True}
+    db.commit()
     return shown(t, check_group(db, user, t.group_id).name)

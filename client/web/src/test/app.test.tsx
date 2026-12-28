@@ -231,12 +231,12 @@ test("the agent works without any network, and the network it created is selecte
   routes["/groups"] = []; routes["/agent/tasks"] = [];
   open("/agent");
   const box = await screen.findByLabelText("Instruction");
-  expect(screen.queryByRole("button", { name: "Attach a file" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Speak" })).toBeTruthy(); // the voice needs no network
   fireEvent.change(box, { target: { value: "Collect my Core Network" } });
   routes["/groups"] = groups; routes["/agent/tasks"] = task({ group_id: 2, group: "Masjid Group" });
   fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() => expect((screen.getByLabelText(/^Network/) as HTMLSelectElement).value).toBe("2"));
-  expect(calls.find((c) => c.method === "POST" && c.url === "/agent/tasks")!.body).toEqual({ text: "Collect my Core Network", group_id: null });
+  expect(calls.find((c) => c.method === "POST" && c.url === "/agent/tasks")!.body).toMatchObject({ text: "Collect my Core Network", group_id: null, spoken: false });
 });
 
 test("the agent shows progress, result and source, and never the number of a hidden password", async () => {
@@ -247,4 +247,47 @@ test("the agent shows progress, result and source, and never the number of a hid
   expect(screen.getByText(/1 of 2 done/)).toBeTruthy();
   expect(screen.getByText(/^Saved: R1, checked/).textContent).not.toContain("[[");
   expect(screen.getAllByText("Source: devices, read-only")[0]).toBeTruthy();
+});
+
+test("a server without the agent is named as the reason, not just \"Not Found\"", async () => {
+  routes["/agent/tasks"] = new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
+  open("/agent");
+  expect(await screen.findByText(/older version without the agent/)).toBeTruthy();
+});
+
+test("agent: a question of the agent is answered with one click, and a running task can be stopped", async () => {
+  const t = (over: object) => [{ id: 7, group_id: 1, group: "Fiber Zone", instruction: "Move the switch", status: "partial", kind: "assign", steps: [], plan: [], answer: "Which switch do you mean?", created_at: "2026-12-28T10:00:00Z", finished_at: "2026-12-28T10:00:01Z", result: { choices: ["SW-7", "SW-8"] }, ...over }];
+  routes["/agent/tasks"] = t({}); open("/agent");
+  fireEvent.click(await screen.findByRole("button", { name: "SW-8" }));
+  await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/agent/tasks" && (c.body as { text: string; timezone: string }).text === "SW-8" && !!(c.body as { timezone: string }).timezone)).toBe(true));
+  routes["/agent/tasks"] = t({ status: "running", answer: "", finished_at: null, result: {} });
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }, { timeout: 25_000 }));
+  await waitFor(() => expect(calls.some((c) => c.url === "/agent/tasks/7/cancel")).toBe(true));
+}, 30_000);
+
+test("agent: an attached recording becomes text, and is sent like typed words", async () => {
+  routes["/agent/tasks"] = []; routes["/voice/transcribe"] = { text: "Create a group called KT", session_id: null }; open("/agent");
+  fireEvent.change(await screen.findByLabelText("File for the agent"), { target: { files: [new File(["x"], "note.m4a", { type: "" })] } });
+  await waitFor(() => expect((screen.getByLabelText("Instruction") as HTMLTextAreaElement).value).toBe("Create a group called KT"));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(calls.some((c) => c.url === "/agent/tasks" && (c.body as { spoken?: boolean })?.spoken === true)).toBe(true));
+  expect(calls.some((c) => c.url.startsWith("/documents"))).toBe(false);
+});
+
+test("settings: an administrator updates the server with a password and orders the AI models", async () => {
+  routes["/auth/me"] = undefined; user.role = "admin";
+  routes["/monitoring/config"] = { poll_interval_seconds: 60 }; routes["/system/settings"] = { session_hours: 12, fixed: {} };
+  routes["/system/update"] = { available: true, current: "1.5.0", latest: "1.6.0", newer: true, checked_at: 1, error: "", waiting: false, status: null };
+  routes["/system/ai"] = { models: [], embedding: "bge-m3", default: "qwen3:8b", state: { models: [{ model: "qwen3:8b", running: true, installed: true, external: false }], embedding: { model: "bge-m3", installed: false } } };
+  open("/settings");
+  fireEvent.click(await screen.findByRole("button", { name: "Update the server to 1.6.0" }));
+  fireEvent.change(await screen.findByLabelText("Your password"), { target: { value: "good" } });
+  fireEvent.click(screen.getByRole("button", { name: "Update now" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url === "/system/update")?.body).toEqual({ version: "1.6.0", password: "good" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a model" }));
+  fireEvent.change(screen.getAllByLabelText("Model")[1], { target: { value: "qwen3:14b" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Move up" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Save the models" }));
+  await waitFor(() => expect((calls.find((c) => c.method === "PUT" && c.url === "/system/ai")?.body as { models: { model: string }[] }).models.map((m) => m.model)).toEqual(["qwen3:14b", "qwen3:8b"]));
+  user.role = "engineer";
 });

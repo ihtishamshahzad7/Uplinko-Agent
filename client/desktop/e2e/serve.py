@@ -91,14 +91,25 @@ def main() -> None:
     from app.discovery import collector
     from app.voice_engine import engine as voice
     s = get_settings()
+    if KEEP and (CERTS / "credential.key").exists():  # a restarted server has the same key as before
+        s.credential_key = (CERTS / "credential.key").read_text()
+    (CERTS / "credential.key").write_text(s.credential_key)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), AI)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     s.ollama_url, s.cookie_secure = f"http://127.0.0.1:{srv.server_port}", True
-    voice.transcribe = lambda data, vocabulary=None: {"text": "Meet at noon. The password is canary two two." if b"SECRET" in data else "Gujrat site has router GRT-R1", "language": "en", "probability": 1.0, "model": "SIMULATED", "duration": 2.0}
+    real_decode = voice.decode
+
+    def hear(data, vocabulary=None):
+        """The recording is really decoded; only the words are SIMULATED."""
+        seconds = round(len(real_decode(data)) / 16000, 1)
+        return {"text": "Create a group called KT, MSG 009, TP Support, location Sargodha, Pakistan.", "language": "en", "probability": 0.98, "model": "SIMULATED", "duration": seconds}
+    voice.transcribe = hear if EMPTY else lambda data, vocabulary=None: {"text": "Meet at noon. The password is canary two two." if b"SECRET" in data else "Gujrat site has router GRT-R1", "language": "en", "probability": 1.0, "model": "SIMULATED", "duration": 2.0}
     connectors.icmp = lambda a: False
     collector.is_authorized = lambda a, nets: any(ip.ip_address(a) in ip.ip_network(n) for n in nets)
     from app.services import agent
     agent.is_authorized, agent.icmp = collector.is_authorized, lambda a: False
+    if EMPTY:  # no language model at all, so that everything in these tests is done by the server itself
+        s.ollama_url = "http://127.0.0.1:9"
     if not KEEP:
         certificate()
         if EMPTY:

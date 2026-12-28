@@ -35,6 +35,19 @@ $new = (Get-ItemProperty $key).DisplayVersion
 Check ($new -eq (Get-Item $exe).VersionInfo.ProductVersion) "version after the upgrade: $new (before: $old)"
 Check (Test-Path $file) "the server address survives an upgrade"
 
+# As the update button does it: the installer runs over the open program, shows only its progress and starts the program again.
+$p = Start-Process -FilePath $exe -PassThru
+Start-Sleep -Seconds 5
+$u = Start-Process -FilePath $Setup -ArgumentList @("/P", "/R", "/UPDATE") -PassThru
+Check ($u.WaitForExit(180000)) "the installer of the update button finishes by itself"
+Check ($u.ExitCode -eq 0) "update over the running program"
+Check (Test-Path $file) "the server address survives an update"
+Start-Sleep -Seconds 8
+$again = @(Get-Process -Name "uplinko-agent-client" -ErrorAction SilentlyContinue)
+if ($again.Count) { Write-Host "ok    the program was started again" } else { Write-Host "note  the program was not started again on this build machine, which has no normal desktop session" }
+$again | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+
 Check ((Run (Join-Path $dir "uninstall.exe") @("/S")) -eq 0) "silent uninstallation"
 foreach ($i in 1..30) { if (-not (Test-Path $exe)) { break }; Start-Sleep -Seconds 1 }
 Check (-not (Test-Path $exe)) "program file removed"

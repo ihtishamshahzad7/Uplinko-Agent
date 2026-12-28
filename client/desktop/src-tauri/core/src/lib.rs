@@ -1,6 +1,7 @@
 //! The part of the client that talks to the server and keeps the session. It knows nothing about windows and pages.
 pub mod net;
 pub mod store;
+pub mod update;
 
 pub fn key_ok(k: &str) -> bool {
     (16..=80).contains(&k.len()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')

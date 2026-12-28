@@ -16,6 +16,7 @@ from ..models import (
     AuditLog,
     Certificate,
     Client,
+    DeviceGroup,
     DeviceInterface,
     Document,
     FailoverAssessment,
@@ -312,7 +313,33 @@ class IncidentArg(Args):
 
 def search_information(ctx: Ctx, a: FindArg) -> dict:
     from ..api.workspace import search_text
-    return {"found": search_text(ctx.db, ctx.group_id, a.query, 8)}
+    from ..services import meaning
+    found = search_text(ctx.db, ctx.group_id, a.query, 8)
+    return {"found": found + [x for x in meaning.search(ctx.db, ctx.group_id, a.query, 5) if not any(y["kind"] == x["kind"] and y["id"] == x["id"] for y in found)]}
+
+
+def get_device_card(ctx: Ctx, a: DeviceArg) -> dict:
+    from ..services import answers
+    return {"card": answers.card(ctx.db, _find(ctx, NetworkDevice, a.device))}
+
+
+class DiagnoseArg(Args):
+    device: str = Field("", description="Name of the device; empty for the whole network", max_length=120)
+
+
+def diagnose(ctx: Ctx, a: DiagnoseArg) -> dict:
+    from ..services import diagnose as d
+    if a.device:
+        return {"findings": d.device(ctx.db, _find(ctx, NetworkDevice, a.device))}
+    return {"findings": d.network(ctx.db, ctx.db.get(Group, ctx.group_id), list(ctx.db.scalars(ctx.rows(NetworkDevice).order_by(NetworkDevice.name))))}
+
+
+def list_groups(ctx: Ctx, a: NoArgs) -> dict:
+    devices: dict[int, list[str]] = {}
+    for d in ctx.db.scalars(ctx.rows(NetworkDevice, NetworkDevice.device_group_id.is_not(None))):
+        devices.setdefault(d.device_group_id, []).append(d.name)
+    sites = dict(ctx.db.execute(select(Location.id, Location.name).where(Location.group_id == ctx.group_id)).all())
+    return {"groups": [{"name": g.name, "code": g.code, "description": g.description, "location": sites.get(g.location_id, ""), "devices": devices.get(g.id, [])[:60]} for g in ctx.db.scalars(ctx.rows(DeviceGroup).limit(100))]}
 
 
 def list_incidents(ctx: Ctx, a: IncidentArg) -> dict:
@@ -422,6 +449,9 @@ REGISTRY: dict[str, tuple[Callable[[Ctx, Any], dict], type[Args], str]] = {
     "list_incidents": (list_incidents, IncidentArg, "Incidents the user reported, with date, status and updates"),
     "list_reminders": (list_reminders, NoArgs, "Open reminders and follow-ups with their due dates"),
     "missing_information": (missing_information, NoArgs, "What is still missing in transmission plans, devices and WireGuard sites"),
+    "get_device_card": (get_device_card, DeviceArg, "Everything stored about one device: address, status, software, ports, connections, backup and what is missing"),
+    "diagnose": (diagnose, DiagnoseArg, "Likely cause of a problem with evidence, other causes and the next checks, for one device or the whole network"),
+    "list_groups": (list_groups, NoArgs, "Groups of devices with code, description, location and members"),
     "list_registered": (list_registered, NoArgs, "Everything the user has registered: branches, devices, LANs, services, WireGuard peers, notes, documents"),
     "get_service_checks": (get_service_checks, ListArg, "Results of ping, TCP, HTTP, HTTPS, TLS, DNS and NTP checks, optionally with one status"),
     "get_certificates": (get_certificates, NoArgs, "TLS certificates with expiry, chain and encryption results"),

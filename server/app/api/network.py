@@ -242,9 +242,10 @@ TYPED = "Warning: your message seems to contain a password or key. It was remove
 
 
 @router.post("/voice/transcribe", status_code=201, tags=["voice"], dependencies=[Depends(require("assistant.use"))])
-def transcribe(group_id: int, db: DB, user: Engineer, file: Annotated[UploadFile, File()],
-               ) -> dict:
-    check_group(db, user, group_id)
+def transcribe(db: DB, user: Engineer, file: Annotated[UploadFile, File()], group_id: int | None = None) -> dict:
+    """Without a network only the text is returned: it is needed for the first instruction, which creates the network."""
+    if group_id is not None:
+        check_group(db, user, group_id)
     limiter.hit(f"voice:{user.id}", 20, 300)
     s = get_settings()
     data = file.file.read(s.max_audio_mb * 1024 * 1024 + 1)
@@ -256,9 +257,12 @@ def transcribe(group_id: int, db: DB, user: Engineer, file: Annotated[UploadFile
         with aiqueue.speech.turn(user.id):
             r = voice.transcribe(data, vocab)
     except voice.VoiceError as e:
-        raise HTTPException(422 if "model" not in str(e) else 503, str(e)) from None
+        raise HTTPException(503 if "speech model" in str(e) else 422, str(e)) from None
     r["text"], secrets = redact_count(r["text"], spoken=True)
     path = None
+    if group_id is None:
+        db.commit()
+        return {"session_id": None, **r, **({"warning": SPOKEN} if secrets else {})}
     if secrets:
         r["warning"] = SPOKEN  # and the recording is not kept, whatever the setting says: a sound file cannot be redacted
     elif runtime.system(db)["audio_retention_days"] > 0:

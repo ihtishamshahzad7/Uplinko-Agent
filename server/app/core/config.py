@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     ollama_timeout: int = 300
     ollama_num_ctx: int = 8192
     ollama_num_thread: int = 0                # 0 = let Ollama decide
+    embedding_model: str = "bge-m3"          # search by meaning; understands more than 100 languages
 
     whisper_model: str = "small"
     whisper_dir: str = "/data/whisper"

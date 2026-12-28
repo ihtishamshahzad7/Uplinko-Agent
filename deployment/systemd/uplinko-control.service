@@ -1,5 +1,5 @@
 [Unit]
-Description=Uplinko Agent: run a backup or restore request
+Description=Uplinko Agent: run a backup, restore or update request
 After=docker.service
 
 [Service]

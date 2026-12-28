@@ -311,6 +311,25 @@ class AckIn(In):
     note: str = Field("", max_length=2000)
 
 
+class UpdateIn(In):
+    version: str = Field(pattern=r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
+    password: str = Field(max_length=256)
+
+
+class AiModelIn(In):
+    provider: Literal["ollama", "openai"] = "ollama"          # openai: everything that speaks this format
+    url: str = Field("", max_length=300, pattern=r"^(https?://[^\s@]+)?$")   # empty: the AI service of this server
+    model: str = Field(min_length=1, max_length=120)
+    key: str = Field("", max_length=500)                      # empty: keep the stored one
+    think: bool = False
+    external: bool = False
+
+
+class AiIn(In):
+    models: list[AiModelIn] = Field(max_length=6)
+    embedding: str = Field("", max_length=120)
+
+
 class RestoreIn(In):
     file: str = Field(pattern=r"^uplinko-\d{8}-\d{6}\.tar\.gpg$")
     password: str = Field(max_length=256)

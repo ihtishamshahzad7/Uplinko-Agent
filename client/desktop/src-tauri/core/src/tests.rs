@@ -175,3 +175,80 @@ fn session_is_kept_in_the_credential_manager_and_removed() {
     assert!(write_session(url, &Session { token: "old".into(), expires_at: now() - 1 }));
     assert!(read_session(url).is_none()); // expired sessions are thrown away
 }
+
+// ---------------------------------------------------------------- updates
+/// A small HTTPS server with fixed files. Returns its address and fingerprint.
+async fn files(list: Vec<(&'static str, Vec<u8>)>) -> (String, String) {
+    let k = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let pin = fingerprint(k.cert.der());
+    let c = tokio_rustls::rustls::ServerConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().unwrap().with_no_client_auth()
+        .with_single_cert(vec![k.cert.der().clone()], rustls::pki_types::PrivateKeyDer::try_from(k.signing_key.serialize_der()).unwrap()).unwrap();
+    let (a, l) = (tokio_rustls::TlsAcceptor::from(Arc::new(c)), TcpListener::bind("127.0.0.1:0").await.unwrap());
+    let url = format!("https://127.0.0.1:{}", l.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        while let Ok((s, _)) = l.accept().await {
+            let Ok(mut s) = a.accept(s).await else { continue };
+            let mut b = vec![0; 8192];
+            let n = s.read(&mut b).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&b[..n]).to_string();
+            let path = head.split(' ').nth(1).unwrap_or("").to_string();
+            let (code, body) = list.iter().find(|(p, _)| *p == path).map(|(_, b)| ("200 OK", b.clone())).unwrap_or(("404 Not Found", vec![]));
+            let _ = s.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await;
+            let _ = s.write_all(&body).await;
+            let _ = s.shutdown().await;
+        }
+    });
+    (url, pin)
+}
+
+fn release(tag: &str, extra: &str, assets: &[&str]) -> String {
+    let a: Vec<_> = assets.iter().map(|n| format!(r#"{{"name":"{n}","state":"uploaded"}}"#)).collect();
+    format!(r#"{{"tag_name":"{tag}","body":"What is new","published_at":"2026-12-28T10:00:00Z"{extra},"assets":[{}]}}"#, a.join(","))
+}
+
+#[test]
+fn versions_are_compared_as_numbers() {
+    use crate::update::parts;
+    assert!(parts("1.10.0") > parts("1.9.9") && parts("2.0.0") > parts("1.99.99"));
+    for bad in ["1.2", "1.2.3.4", "1.2.x", "1.2.3-beta", "", "../1.2.3", "1..2", "+1.2.3"] {
+        assert!(parts(bad).is_none(), "{bad}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_newer_and_complete_release_with_the_right_checksum_is_used() {
+    use crate::update::*;
+    let all = |v: &str| vec![installer(v), "SHA256SUMS.txt".to_string()];
+    let r = |tag: &str, extra: &str, v: &str| { let a = all(v); release(tag, extra, &a.iter().map(String::as_str).collect::<Vec<_>>()) };
+    let list = format!("[{},{},{},{},{},{}]", r("client-v1.2.0", "", "1.2.0"), r("client-v1.10.0", "", "1.10.0"), r("v9.0.0", "", "9.0.0"),
+        r("client-v3.0.0", r#","prerelease":true"#, "3.0.0"), r("client-v4.0.0", r#","draft":true"#, "4.0.0"), release("client-v5.0.0", "", &["SHA256SUMS.txt"]));
+    let good = b"MZ the installer".to_vec();
+    let sum: String = ring::digest::digest(&ring::digest::SHA256, &good).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    let (url, pin) = files(vec![("/releases", list.into_bytes()),
+        ("/download/client-v1.10.0/SHA256SUMS.txt", format!("\u{feff}{sum}  {}\r\n", installer("1.10.0")).into_bytes()),
+        ("/download/client-v1.10.0/UplinkoAgentClient-1.10.0-x64-setup.exe", good.clone()),
+        ("/download/client-v1.2.0/SHA256SUMS.txt", format!("{sum}  {}", installer("1.2.0")).into_bytes()),
+        ("/download/client-v1.2.0/UplinkoAgentClient-1.2.0-x64-setup.exe", b"MZ something else".to_vec()),
+        ("/download/client-v5.0.0/SHA256SUMS.txt", b"no sums".to_vec())]).await;
+    let s = Source { api: format!("{url}/releases"), files: format!("{url}/download"), pin: Some(pin) };
+    assert_eq!(newest(&s, "1.1.0").await.unwrap().unwrap().version, "1.10.0");
+    assert_eq!(newest(&s, "1.10.0").await.unwrap(), None);
+    let p = std::sync::atomic::AtomicU64::new(0);
+    assert_eq!(fetch(&s, "1.10.0", &p).await.unwrap(), good);
+    assert_eq!(p.load(Ordering::Relaxed), good.len() as u64);
+    assert!(fetch(&s, "1.2.0", &p).await.unwrap_err().contains("checksum of the release"));
+    assert!(fetch(&s, "5.0.0", &p).await.unwrap_err().contains("no checksum"));
+    assert!(fetch(&s, "../../x", &p).await.is_err());
+    let other = Source { pin: Some("00".into()), ..Source { api: s.api.clone(), files: s.files.clone(), pin: None } };
+    assert!(newest(&other, "1.1.0").await.is_err(), "a server with another certificate is not asked");
+}
+
+/// Against the real GitHub; needs the internet: cargo test -p uplinko-client-core real_release -- --ignored
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn real_release_is_loaded_and_checked() {
+    let p = std::sync::atomic::AtomicU64::new(0);
+    let data = crate::update::fetch(&crate::update::Source::default(), "1.1.0", &p).await.unwrap();
+    assert!(data.starts_with(b"MZ") && data.len() > 1_000_000);
+    println!("{} bytes", data.len());
+}

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Button, ErrorNote, Field, Note } from "@web/ui";
 import { connect, probe, type Probe } from "../bridge";
 
-export const NEEDS = [1, 3];
+export const NEEDS = [1, 4];
 export const oldServer = (v: string) => { const [a, b] = v.split(".").map(Number); return !!v && (a < NEEDS[0] || (a === NEEDS[0] && b < NEEDS[1])); };
 const day = (iso: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { dateStyle: "medium" }) : "not known");
 

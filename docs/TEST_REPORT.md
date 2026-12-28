@@ -1,6 +1,21 @@
-# Test report, 1.4.0
+# Test report, 1.5.0
 
 Date: 2026-12-28
+
+## 1.5.0
+
+What was tested and what it proves: [STATUS.md](STATUS.md). On a complete installation (Ubuntu 24.04 container with systemd, Docker, nginx, TLS), beginning with the 1.4.0 from GitHub:
+
+| Test | Result |
+|---|---|
+| The instructions of the directive on 1.4.0 | group and assignment kept as notes; voice refused (table in STATUS.md) |
+| Upgrade 1.4.0 to 1.5.0 with data; backup restored and compared first (57 tables, 84 rows) | passed |
+| The same instructions on 1.5.0; the preference kept by 1.4.0 is found | passed |
+| WAV, MP3, M4A, OGG, WebM over HTTPS through the real Faster-Whisper library with an **untrained** model | read in all five formats; the words are noise, as expected |
+| Update from the program to a test version 1.5.1, wrong password refused | passed, 52 s, about 9 s unavailable. The page of GitHub was a stand-in; the list and the archive of 1.4.0 were also loaded from the real GitHub |
+| Rollback to the 1.4.0 from GitHub | passed, devices, notes and tasks kept |
+
+## 1.4.0 and before
 
 Version 1.4.0 adds the agent; its acceptance test is in [ACCEPTANCE.md](ACCEPTANCE.md). For it, all automated tests and the upgrade of an installed 1.3.1 with data were run. GitHub itself installed 1.3.1 on a clean Ubuntu 24.04 with the official images, including backup and restore. The sections below that name 1.3.1 were not repeated.
 
@@ -30,8 +45,8 @@ Two faults were found by these tests and corrected before the release: search wo
 
 | Suite | Result |
 |---|---|
-| Server (`pytest`, real PostgreSQL 16, real Net-SNMP, OpenSSL, Unbound and chrony, **simulated** routers and switches, **mock** AI) | 470 passed, none skipped |
-| Web pages (`vitest`, **mock** server) | 23 passed |
+| Server (`pytest`, real PostgreSQL 16, real Net-SNMP, OpenSSL, Unbound and chrony, **simulated** routers and switches, **mock** AI) | 515 passed, none skipped |
+| Web pages (`vitest`, **mock** server) | 27 passed |
 | Ruff, ShellCheck, TypeScript | no findings |
 | `npm audit`, `pip-audit` | no known vulnerabilities |
 

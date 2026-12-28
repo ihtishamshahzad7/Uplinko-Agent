@@ -1,5 +1,7 @@
 # Acceptance test of the agent, server 1.4.0 with Windows program 1.1.0
 
+> The present state is in [STATUS.md](STATUS.md). This page is the record of 1.4.0.
+
 Date: 28 December 2026. "Real" means the real component. **The routers are simulated** (they speak the RouterOS wire format), and no AI model was used for the eight steps. No real MikroTik, Cisco, Huawei or VSOL device and no person on a real Windows computer has been part of this test.
 
 ## 1. What 1.3.1 could do

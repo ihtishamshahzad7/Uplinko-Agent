@@ -16,6 +16,13 @@ export const setPending = (count: number) => invoke<void>("pending", { count }).
 /** Lets the program blink in the Windows task bar until the user looks at it. */
 export const attention = () => invoke<void>("attention").catch(() => undefined);
 
+export type Release = { version: string; notes: string; published: string };
+/** The newer version on GitHub, or null. */
+export const updateCheck = () => invoke<Release | null>("update_check");
+export const updateProgress = () => invoke<number>("update_progress");
+/** Loads, checks and starts the installer. The program closes if this succeeds. */
+export const updateInstall = (version: string) => invoke<void>("update_install", { version });
+
 /** What the rest of the program wants to know about each request. Filled in by sync.ts and Conflict.tsx. */
 export const hooks = {
   online: (_ok: boolean, _why?: string) => {},

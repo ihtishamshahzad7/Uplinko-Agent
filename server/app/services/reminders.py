@@ -35,7 +35,8 @@ def process(db: Session) -> int:
         if r.status == "due" and last and t - last < AGAIN_AFTER:
             continue
         r.status = "due"
-        db.add(ReminderNotification(group_id=r.group_id, reminder_id=r.id, due_at=r.due_at, text=r.title if not last else f"Still open: {r.title}"[:300], source="monitor"))
+        db.add(ReminderNotification(group_id=r.group_id, reminder_id=r.id, due_at=r.due_at, owner_id=r.owner_id, private=r.private,
+                                    text=r.title if not last else f"Still open: {r.title}"[:300], source="monitor"))
         sent += 1
     db.commit()
     return sent
