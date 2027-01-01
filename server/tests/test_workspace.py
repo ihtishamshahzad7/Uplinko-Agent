@@ -55,12 +55,16 @@ def test_interfaces_by_hand_survive_a_device_reading(lab, world):
 def test_secrets(c):
     s = c.post(f"/api/secrets?group_id={c.gid}", json={"name": "WG Wazirabad", "kind": "wireguard_private_key", "secret": "S3cr3tKeyValue"}).json()
     assert "secret_enc" not in s and "S3cr3t" not in c.get(f"/api/secrets?group_id={c.gid}").text
-    assert c.post(f"/api/secrets/{s['id']}/view", json={"password": "wrong"}).status_code == 422
-    assert c.post(f"/api/secrets/{s['id']}/view", json={"password": NEW}).json() == {"value": "S3cr3tKeyValue"}
-    log = c.get("/api/workspace/activity").text
-    assert "secret_viewed" in log and "S3cr3t" not in log
+    r = c.post(f"/api/secrets/{s['id']}/view", json={"password": NEW})      # nobody gets it back, also with the right password
+    assert r.status_code == 410 and "Replace" in r.json()["detail"] and "S3cr3t" not in r.text
+    from app.core.crypto import decrypt
     with system_session() as db:
-        assert "S3cr3t" not in db.scalar(select(Secret.secret_enc))
+        old = db.scalar(select(Secret.secret_enc))
+        assert "S3cr3t" not in old and decrypt(old) == "S3cr3tKeyValue"
+    r = c.put(f"/api/secrets/{s['id']}", json={"name": "WG Wazirabad", "kind": "wireguard_private_key", "secret": "N3wKeyValue"})
+    with system_session() as db:
+        assert r.status_code == 200 and "N3w" not in r.text and decrypt(db.scalar(select(Secret.secret_enc))) == "N3wKeyValue"
+    assert "S3cr3t" not in (log := c.get("/api/workspace/activity").text) and "N3w" not in log
 
 
 def test_documents(c):

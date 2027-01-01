@@ -67,6 +67,7 @@ Full license texts are in each package. Uplinko Agent uses them unmodified. LGPL
 | PyYAML | 6.0.5 | MIT; MIT License |
 | rich | 15.0.0 | MIT; MIT License |
 | scp | 0.16.2 | GNU Library or Lesser General Public License (LGPL); LGPL-2. |
+| segno | 1.6.6 | BSD-3-Clause |
 | SQLAlchemy | 2.1.10 | MIT |
 | starlette | 1.11.2 | BSD-3-Clause |
 | textfsm | 2.1.2 | Apache License, Version 2.0; Apache Software License |

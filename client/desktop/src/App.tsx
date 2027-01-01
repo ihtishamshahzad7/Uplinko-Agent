@@ -13,6 +13,7 @@ import { ClientDetail, Clients } from "@web/pages/Clients";
 import { DeviceDetail, Devices } from "@web/pages/Devices";
 import { ImportPage } from "@web/pages/Import";
 import { ChangePassword } from "@web/pages/Login";
+import { Security, SetUpTwoFactor } from "@web/pages/Security";
 import { EventsPage, Monitoring } from "@web/pages/Monitoring";
 import { Addressing, Incidents, Notes, Reminders, Secrets } from "@web/pages/Records";
 import { Voice } from "@web/pages/Voice";
@@ -69,7 +70,7 @@ export function App() {
   const [notice, setNotice] = useState(""), [moving, setMoving] = useState(false), [fileNote, setFileNote] = useState<{ ok: boolean; text: string } | null>(null);
   const st = useQuery({ queryKey: ["client-status"], queryFn: status, staleTime: Infinity });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<User>("/auth/me"), retry: false, staleTime: 60_000, enabled: !!st.data?.signed_in });
-  const ready = !!me.data && !me.data.must_change_password, groups = useQuery({ queryKey: ["groups"], queryFn: () => api<Group[]>("/groups"), enabled: ready });
+  const ready = !!me.data && !me.data.must_change_password && !me.data.must_set_two_factor, groups = useQuery({ queryKey: ["groups"], queryFn: () => api<Group[]>("/groups"), enabled: ready });
   const group = groups.data?.find((g) => g.id === gid) ?? groups.data?.[0] ?? null;
   const forget = () => { stopSync(); dropAll(); qc.clear(); void qc.invalidateQueries(); };
 
@@ -107,6 +108,7 @@ export function App() {
   if (!st.data.signed_in || me.error) return <SignIn url={st.data.url} notice={notice} onChange={() => setMoving(true)} onDone={(u) => { const same = read("uplinko-user") === `${st.data!.url} ${u.id}`; if (!same) dropAll(); write("uplinko-user", `${st.data!.url} ${u.id}`); setNotice(""); qc.setQueryData(["me"], u); void qc.invalidateQueries({ queryKey: ["client-status"] }); }} />;
   if (!me.data || !ctx) return <main className="p-8"><Loading /></main>;
   if (me.data.must_change_password) return <ChangePassword forced onDone={() => qc.invalidateQueries({ queryKey: ["me"] })} />;
+  if (me.data.must_set_two_factor) return <SetUpTwoFactor forced onDone={() => qc.invalidateQueries({ queryKey: ["me"] })} />;
 
   const user = me.data, can = (need?: string) => !need || user.permissions.includes(need);
   const nets = NAV.map(([title, tabs]) => [title, tabs.filter((t) => can(t[2]))] as [string, Tab[]]).filter(([, t]) => t.length);
@@ -132,7 +134,7 @@ export function App() {
           {fileNote && <div className="mb-4"><Note tone={fileNote.ok ? "ok" : "error"}>{fileNote.text}</Note></div>}
           {here && here[1].length > 1 && <nav aria-label={here[0]} className="mb-5 flex flex-wrap gap-1 border-b border-line">{here[1].map(([to, t]) => <NavLink key={to} to={to} className={`-mb-px border-b-2 px-3 py-2 ${under(loc.pathname, to) ? "border-ink font-semibold" : "border-transparent text-muted hover:text-ink"}`}>{t}</NavLink>)}</nav>}
           <Routes>
-            {route("/settings", <Settings theme={theme} setTheme={setTheme} onChange={changeServer} />)}{route("/password", <ChangePassword onDone={() => nav("/settings")} />)}{route("/groups", <Groups />)}
+            {route("/settings", <Settings theme={theme} setTheme={setTheme} onChange={changeServer} />)}{route("/password", <Security onDone={() => nav("/settings")} />)}{route("/groups", <Groups />)}
             {user.tenant_id !== null && route("/account", <OurAccount />)}
             {groups.isSuccess && route("/", <Agent />)}
             {group ? [

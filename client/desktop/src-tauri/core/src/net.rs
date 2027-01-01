@@ -155,6 +155,9 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+/// Version of the program, for the list of sessions on the server. Set once at the start.
+pub static VERSION: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+
 /// The certificate check of Windows, or exactly the confirmed certificate.
 #[allow(clippy::type_complexity)]
 pub fn tls(pin: Option<String>) -> Result<(rustls::ClientConfig, Arc<Mutex<Option<Seen>>>), String> {
@@ -174,7 +177,7 @@ impl Http {
         let (tls, seen) = tls(pin)?;
         let client = Client::builder().tls_backend_preconfigured(tls).https_only(true).redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8)).pool_idle_timeout(Duration::from_secs(50)).tcp_keepalive(Duration::from_secs(30))
-            .user_agent("UplinkoAgentClient").build().map_err(|e| e.to_string())?;
+            .user_agent(format!("UplinkoAgentClient/{}", VERSION.get().unwrap_or(&""))).build().map_err(|e| e.to_string())?;
         Ok(Self { client, base, seen, pinned })
     }
 

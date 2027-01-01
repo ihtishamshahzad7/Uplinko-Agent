@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.6.0 (2027-01-02)
+
+**Sign-in and stored secrets are safer.** Migration `0009` adds some columns. Nothing changes for anybody until two-factor sign-in is turned on.
+
+- **Two-factor sign-in** with an authenticator app, for staff and client accounts, with ten recovery codes. Each code works once; guessing is stopped after ten tries. An administrator can require it for administrators or for everybody
+- Lost phone: an administrator resets it with the own password; for the last administrator: `sudo uplinko-agent reset-two-factor USERNAME`
+- **Where you are signed in**: program, address, last use; end one session or all others
+- **Stored secrets can no longer be viewed**, by nobody: only replaced or deleted. This was decided for 1.3.1 and is done now
+- Update the Windows programs to 1.3.0 **before** turning two-factor on; older ones cannot ask for the code
+
 ## 1.5.1 (2026-12-28)
 
 **Corrected: the agent answered "hi" with a fixed text.** Greetings were caught by a rule that showed the same instructions each time, and the AI model was never asked. Migration `0008` lets a conversation exist without a network.

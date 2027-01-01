@@ -104,6 +104,10 @@ class User(Stamped, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login_at: Mapped[datetime | None]
+    totp_enc: Mapped[str] = mapped_column(String(400), default="")       # key of the authenticator app, encrypted; valid only with totp_on
+    totp_on: Mapped[bool] = mapped_column(Boolean, default=False)
+    totp_step: Mapped[int] = mapped_column(BigInteger, default=0)          # time step of the last accepted code; a code works once
+    recovery: Mapped[list[Any]] = mapped_column(default=list)              # hashes of the recovery codes that are left
     role: Mapped[Role] = relationship(lazy="joined")
     tenant: Mapped[Tenant | None] = relationship(lazy="select")  # loaded only after the session scope is set
     memberships: Mapped[list["GroupMembership"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
@@ -117,6 +121,8 @@ class UserSession(Stamped, Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime]
     client_ip: Mapped[str] = mapped_column(String(64), default="")
+    client: Mapped[str] = mapped_column(String(60), default="")            # which program, as it names itself
+    last_seen_at: Mapped[datetime | None]
 
 
 class RequestKey(Base):

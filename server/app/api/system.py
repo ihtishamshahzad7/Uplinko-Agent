@@ -107,10 +107,13 @@ def system_settings(db: DB, user: Admin) -> dict:
 @router.put("/system/settings", tags=["system"])
 def set_system_settings(body: SystemIn, db: DB, user: Admin) -> dict:
     before = runtime.system(db)
-    runtime.write(db, "system", body.model_dump())
-    audit(db, user, "system_settings", changes=diff(before, body.model_dump()))
+    after = before | body.model_dump(exclude_none=True)
+    if after["require_two_factor"] not in ("off", before["require_two_factor"]) and not user.totp_on:
+        raise HTTPException(409, "Turn on two-factor sign-in for yourself first, so that you know it works")
+    runtime.write(db, "system", after)
+    audit(db, user, "system_settings", changes=diff(before, after))
     db.commit()
-    return body.model_dump()
+    return after
 
 
 # ---------------------------------------------------------------- health

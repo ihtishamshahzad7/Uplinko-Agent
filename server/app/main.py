@@ -13,7 +13,7 @@ from .core.redact import setup_logging
 from .database.session import get_engine
 from .services.agent import Runner
 
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 setup_logging()
 # Everything that waits for a model. In production a process of its own serves these paths, so that they cannot take threads from the rest.
 AI_PATHS = ("/api/assistant/ask", "/api/voice/transcribe", "/api/voice/extract", "/api/onboarding/propose")

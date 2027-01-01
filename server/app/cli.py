@@ -31,6 +31,23 @@ def create_admin(username: str) -> int:
     return 0
 
 
+def reset_two_factor(username: str) -> int:
+    """For the person who owns the server: an administrator lost the phone and the recovery codes."""
+    from .api.auth import two_factor_off
+    from .services.audit import audit
+    with system_session() as db:
+        u = db.scalar(select(User).where(User.username == username))
+        if not u:
+            print(f"There is no user '{username}'", file=sys.stderr)
+            return 1
+        two_factor_off(u)
+        db.execute(delete(UserSession).where(UserSession.user_id == u.id))
+        audit(db, None, "two_factor_reset", username_set=username, by="the command line of the server")
+        db.commit()
+    print(f"Two-factor sign-in of '{username}' is off. The password is unchanged.")
+    return 0
+
+
 def download_voice() -> int:
     from faster_whisper.utils import download_model
     s = get_settings()
@@ -82,6 +99,8 @@ def main() -> int:
     a = sub.add_parser("create-admin", help="create or reset an administrator; the password is read from standard input")
     a.add_argument("--username", default="admin")
     sub.add_parser("has-admin")
+    f = sub.add_parser("reset-two-factor", help="turn two-factor sign-in of a user off")
+    f.add_argument("--username", required=True)
     sub.add_parser("download-voice-model")
     t = sub.add_parser("transcribe", help="benchmark the speech model on a file")
     t.add_argument("file")
@@ -96,6 +115,8 @@ def main() -> int:
         return redact_secrets(args.apply)
     if args.cmd == "create-admin":
         return create_admin(args.username)
+    if args.cmd == "reset-two-factor":
+        return reset_two_factor(args.username)
     if args.cmd == "has-admin":
         with system_session() as db:
             return 0 if db.scalar(select(User.id).join(Role).where(Role.name == "admin", User.is_active)) else 1

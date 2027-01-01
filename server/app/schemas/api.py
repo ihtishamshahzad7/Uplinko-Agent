@@ -66,6 +66,12 @@ class In(BaseModel):
 class LoginIn(In):
     username: str = Field(max_length=64)
     password: str = Field(max_length=256)
+    code: str = Field("", max_length=20)      # of the authenticator app, or a recovery code
+
+
+class CodeIn(In):
+    password: str = Field(max_length=256)
+    code: str = Field(max_length=20)
 
 
 class PasswordIn(In):
@@ -305,6 +311,7 @@ class SystemIn(In):
     measurement_retention_days: int = Field(90, ge=1, le=1825)
     syslog_retention_days: int = Field(14, ge=1, le=365)
     conversation_retention_days: int = Field(90, ge=0, le=3650)  # 0 = never save
+    require_two_factor: Literal["off", "admins", "all"] | None = None   # left out by older programs: stays as it is
 
 
 class AckIn(In):

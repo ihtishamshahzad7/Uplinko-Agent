@@ -109,4 +109,4 @@ jobs:
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION" && cargo install tauri-driver --version 2.2.0 --locked
       - run: PGPASSWORD=o psql -h 127.0.0.1 -U uplinko_owner uplinko_e2e -c "CREATE ROLE uplinko_app LOGIN PASSWORD 'a'"
       - working-directory: client/desktop
-        run: npm ci && npx tauri build --debug --no-bundle && bash e2e/run.sh && E2E_TEST=test_acceptance.py bash e2e/run.sh && E2E_TEST=test_assistant.py bash e2e/run.sh
+        run: npm ci && npx tauri build --debug --no-bundle && bash e2e/run.sh && E2E_TEST=test_acceptance.py bash e2e/run.sh && E2E_TEST=test_assistant.py bash e2e/run.sh && E2E_TEST=test_security.py bash e2e/run.sh

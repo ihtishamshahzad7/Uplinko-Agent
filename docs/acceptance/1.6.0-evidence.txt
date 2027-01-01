@@ -1,0 +1,37 @@
+
+=== SQL: SELECT username, totp_on, json_array_length(recovery) AS codes_left, left(totp_enc, 6) AS key_encrypted FROM users WHERE username='root'
+ username | totp_on | codes_left | key_encrypted 
+----------+---------+------------+---------------
+ root     | t       |         10 | gAAAAA
+(1 row)
+
+
+
+=== SQL: SELECT action, username, detail->>'second_factor' AS second_factor FROM audit_logs WHERE action IN ('login','two_factor_on','second_factor_failed') ORDER BY id
+        action        | username | second_factor 
+----------------------+----------+---------------
+ login                | root     | 
+ login                | root     | 
+ two_factor_on        | root     | 
+ second_factor_failed | root     | 
+ login                | root     | app
+ login                | root     | recovery
+(6 rows)
+
+
+
+=== SQL: SELECT md5(secret_enc) FROM secrets
+               md5                
+----------------------------------
+ 12749037b830c973eccf23dc4af7a4a3
+(1 row)
+
+
+
+=== SQL: SELECT md5(secret_enc) FROM secrets
+               md5                
+----------------------------------
+ 1fad03501591e23231f9cd87ce843757
+(1 row)
+
+

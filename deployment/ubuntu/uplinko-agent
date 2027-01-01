@@ -23,6 +23,8 @@ case $cmd in
   client-access) exec bash "$S/client-access.sh" "$@" ;;
   wireguard) exec bash "$S/wireguard.sh" "$@" ;;
   uninstall) cp -r "$S" /tmp/uplinko-uninstall.$$ && exec bash "/tmp/uplinko-uninstall.$$/uninstall.sh" "$@" ;;
+  reset-two-factor) [[ -n ${1:-} ]] || { echo "Usage: uplinko-agent reset-two-factor USERNAME" >&2; exit 2; }
+    compose exec -T api python -m app.cli reset-two-factor --username "$1" ;;
   reset-admin)
     pw=$(openssl rand -base64 15 | tr '+/' 'xy')
     printf '%s\n' "$pw" | compose exec -T api python -m app.cli create-admin --username "${1:-admin}"
@@ -44,6 +46,7 @@ sudo uplinko-agent COMMAND
   restore FILE               replace the data with a backup
   rollback                   go back to the version before the last upgrade, with the records of today
   reset-admin [USERNAME]     new temporary administrator password
+  reset-two-factor USERNAME  turn two-factor sign-in off for somebody who lost the phone
   benchmark [--models A,B]   test AI models on this server: understanding, Urdu, planning, tools, speed
   test-voice FILE            transcribe a recording and show how long it took
   client-access              address and fingerprint for the Windows program

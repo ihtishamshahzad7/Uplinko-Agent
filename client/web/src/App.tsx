@@ -6,6 +6,7 @@ import { AppCtx } from "./ctx";
 import { Agent } from "./pages/Agent";
 import { Assistant } from "./pages/Assistant";
 import { ChangePassword, Login } from "./pages/Login";
+import { Security, SetUpTwoFactor } from "./pages/Security";
 import { ClientDetail, Clients } from "./pages/Clients";
 import { Dashboard } from "./pages/Dashboard";
 import { DeviceDetail, Devices } from "./pages/Devices";
@@ -42,7 +43,7 @@ export function App() {
   const [theme, setTheme] = useState(() => read("uplinko-theme") ?? (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   const [gid, setGid] = useState<number>(() => Number(read("uplinko-group")) || 0);
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<User>("/auth/me"), retry: false, staleTime: 60_000 });
-  const ready = !!me.data && !me.data.must_change_password;
+  const ready = !!me.data && !me.data.must_change_password && !me.data.must_set_two_factor;
   const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<Group[]>("/groups"), enabled: ready });
 
   const pulse = useQuery({ queryKey: ["pulse"], queryFn: () => api<{ groups: Record<string, number>; monitor: { running: boolean; last_seen: string | null } }>("/alerts/count"), enabled: ready, refetchInterval: 20_000 });
@@ -64,6 +65,7 @@ export function App() {
   if (me.error && !(me.error instanceof ApiError && me.error.status === 401)) return <main className="mx-auto max-w-md p-8"><ErrorNote error={me.error} /><Button className="mt-3" onClick={() => me.refetch()}>Try again</Button></main>;
   if (!me.data || !ctx) return <Login onDone={(u) => qc.setQueryData(["me"], u)} />;
   if (me.data.must_change_password) return <ChangePassword forced onDone={() => qc.invalidateQueries({ queryKey: ["me"] })} />;
+  if (me.data.must_set_two_factor) return <SetUpTwoFactor forced onDone={() => qc.invalidateQueries({ queryKey: ["me"] })} />;
 
   const role = me.data.role, perms = me.data.permissions, can = (need?: string) => !need || (need === "client" ? me.data.tenant_id !== null : perms.includes(need));
   const bell = notes.data?.length ?? 0;
@@ -99,7 +101,7 @@ export function App() {
             </nav>
             <div className="mt-auto border-t border-line pt-3 text-[13px]">
               <p className="px-2 pb-1"><span className="font-medium">{me.data.full_name || me.data.username}</span> <span className="text-muted">({me.data.tenant_id !== null ? "client" : role})</span></p>
-              <NavLink to="/password" className="block rounded-md px-2 py-1 hover:bg-sunken">Change password</NavLink>
+              <NavLink to="/password" className="block rounded-md px-2 py-1 hover:bg-sunken">Sign-in and security</NavLink>
               <button className="block w-full rounded-md px-2 py-1 text-left hover:bg-sunken" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Light theme" : "Dark theme"}</button>
               <button className="block w-full rounded-md px-2 py-1 text-left hover:bg-sunken" onClick={signOut}>Sign out</button>
               <p className="px-2 pt-3 text-muted">Designed by DadaDevourer</p>
@@ -109,7 +111,7 @@ export function App() {
         <main className="min-w-0 px-4 py-6 md:px-8">
           {pulse.data && !pulse.data.monitor.running && <div className="mb-5"><Note tone="error">Monitoring is not running{pulse.data.monitor.last_seen ? ` since ${when(pulse.data.monitor.last_seen)}` : " yet"}, so every status here may be out of date. {role === "admin" ? <>On the server, run <code className="font-mono">sudo uplinko-agent status</code>.</> : "Tell the administrator."}</Note></div>}
           <Routes>
-            <Route path="/password" element={<ChangePassword onDone={() => nav("/")} />} />
+            <Route path="/password" element={<Security onDone={() => nav("/")} />} />
             <Route path="/groups" element={<Groups />} />
             {groups.isSuccess && <Route path="/agent" element={<Agent key={group?.id ?? 0} />} />}
             {role === "admin" && <Route path="/health" element={<Health />} />}

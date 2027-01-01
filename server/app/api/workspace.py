@@ -9,10 +9,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy import Integer, func, or_, select
 
 from ..auth.deps import DB, Engineer, GroupManager, SecretUser, Viewer, check_group, fresh, owned
-from ..auth.security import verify_password
-from ..core.crypto import decrypt, encrypt
+from ..core.crypto import encrypt
 from ..core.once import OnceRoute
-from ..core.ratelimit import limiter
 from ..core.redact import has_private_key, redact, redact_count
 from ..models import (
     AuditLog,
@@ -41,7 +39,6 @@ from ..schemas.api import (
     InterfaceIn,
     NetworksIn,
     NoteIn,
-    PasswordCheckIn,
     ProfileIn,
     ReminderIn,
     SecretIn,
@@ -315,17 +312,11 @@ def update_secret(sid: int, body: SecretIn, db: DB, user: SecretUser) -> dict:
     return secret_row(s)
 
 
-@router.post("/secrets/{sid}/view", tags=["secrets"])
-def view_secret(sid: int, body: PasswordCheckIn, db: DB, user: SecretUser) -> dict:
-    """Needs the user's password again. Every view is written to the change history."""
-    limiter.hit(f"pw:{user.id}", 8, 300)
-    s = owned(db, user, Secret, sid)
-    if not verify_password(user.password_hash, body.password):
-        raise HTTPException(422, "The password is wrong")
-    s.last_viewed_at = now()
-    audit(db, user, "secret_viewed", s, name=s.name)
-    db.commit()
-    return {"value": decrypt(s.secret_enc)}
+@router.post("/secrets/{sid}/view", tags=["secrets"], deprecated=True)
+def view_secret(sid: int, db: DB, user: SecretUser) -> None:
+    """Gone since 1.6.0. Kept so that an older program shows a clear message."""
+    owned(db, user, Secret, sid)
+    raise HTTPException(410, "Stored secrets cannot be viewed any more. Replace the secret, or delete it.")
 
 
 @router.delete("/secrets/{sid}", status_code=204, tags=["secrets"])

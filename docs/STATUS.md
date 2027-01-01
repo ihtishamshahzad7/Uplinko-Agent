@@ -1,4 +1,8 @@
-# Status of server 1.5.1 with Windows program 1.2.1
+# Status of server 1.6.0 with Windows program 1.3.0
+
+## Sign-in and secrets (1.6.0)
+
+Tested in the real program against the real server, [database output](acceptance/1.6.0-evidence.txt), pictures: [turned on](acceptance/1.6.0-two-factor.png), [sign-in](acceptance/1.6.0-sign-in.png). The codes were calculated with the published algorithm and its test values; the QR code was read by a decoder. **Not tested: a real phone.**
 
 ## Conversation (1.5.1)
 
@@ -73,8 +77,9 @@ In the real Windows program (built for Linux) against the real server with TLS a
 | Server update from the program | Working | Tested on a complete installation: 1.5.0 to a test version, 52 s, about 9 s unavailable, backup made and compared before |
 | Alerts only inside the program | Working | No Telegram, e-mail or other service |
 | Devices are only read | Working | There is no code that changes a device |
-| Two-factor sign-in, roles Owner and Delegate | **Missing** | Present: administrator, engineer, operator, viewer, client accounts; all sessions of a person end with a password change |
-| Stored passwords can only be replaced, not viewed | **Missing** | Decided, not built: viewing still works with the own password |
+| Two-factor sign-in, list of sessions | Working | Optional, or required by the administrator. See above |
+| Roles Owner and Delegate | **Missing** | Present: administrator, engineer, operator, viewer, client accounts |
+| Stored passwords can only be replaced, not viewed | Working | Since 1.6.0 |
 | ONU and ONT records; other than standard values of VSOL | **Missing** | |
 | Approved changes on devices | **Missing** on purpose | Needs its own design and approval |
 
@@ -83,8 +88,8 @@ In the real Windows program (built for Linux) against the real server with TLS a
 Upgrade from 1.4.0, keeps all data (migration `0007` adds two tables and some columns):
 
 ```bash
-cd ~ && git clone --branch v1.5.1 https://github.com/ihtishamshahzad7/Uplinko-Agent uplinko-1.5.1
-cd uplinko-1.5.1 && sudo bash scripts/upgrade.sh --skip-models
+cd ~ && git clone --branch v1.6.0 https://github.com/ihtishamshahzad7/Uplinko-Agent uplinko-1.6.0
+cd uplinko-1.6.0 && sudo bash scripts/upgrade.sh --skip-models
 sudo uplinko-agent models        # AI, search and speech models, about 7 GB, only what is missing
 ```
 

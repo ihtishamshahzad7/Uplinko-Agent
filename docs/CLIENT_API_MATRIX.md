@@ -25,7 +25,7 @@ All paths start with `/api`. **Sign-in**: cookie `uplinko_session` and header `X
 | Alerts | `/alerts`, `/alerts/{id}/acknowledge` | read; `alerts.ack` | alert | shared page |
 | Incidents, reminders, notes | `/incidents`, `/reminders`, `/notes`, `/information` | read; `records.write` | record | shared pages |
 | Documents | `/documents`, `/documents/{id}/download` | read; `records.write` | file up to 10 MB | `Documents.tsx`, `uploads.ts` |
-| Secrets | `/secrets`, `/secrets/{id}/view` | `secrets.use` | shown only after the password | shared page |
+| Secrets | `/secrets` | `secrets.use` | replace or delete, never shown | shared page |
 | Server services | `GET /system/status` | read | AI and speech model | `Settings.tsx` |
 
 ## Missing in 1.2.0, added in 1.3.0

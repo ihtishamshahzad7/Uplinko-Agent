@@ -43,7 +43,7 @@ def get(db, tid: int) -> Tenant:
 
 
 def login_row(u: User) -> dict:
-    return {k: v for k, v in me_dict(u).items() if k in ("id", "username", "full_name", "is_active", "must_change_password", "last_login_at")}
+    return {k: v for k, v in me_dict(u).items() if k in ("id", "username", "full_name", "is_active", "must_change_password", "last_login_at", "two_factor")}
 
 
 def end_sessions(db, tid: int) -> None:

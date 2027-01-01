@@ -1,6 +1,10 @@
-# Test report, 1.5.1
+# Test report, 1.6.0
 
 Date: 2026-12-28
+
+## 1.6.0
+
+Server: 540 tests passed; 1 more needs a real AI model and was not repeated. Shared pages 31, Windows program 17 page tests, and in the real program on Linux 23 + 6 + 9 + 2 end-to-end tests. New: two-factor sign-in, sessions, secrets that are only replaced ([STATUS.md](STATUS.md)).
 
 ## 1.5.1
 
@@ -164,7 +168,6 @@ No real network hardware was used. Model `small` is the starting value for speec
 - Two accounts with the same private address range: the server can reach only one of them at a time by that address. Give such clients different ranges or a NAT.
 - Detection of secrets works with patterns; see SECURITY.md.
 - Uploaded files are stored unchanged, also if they contain secrets.
-- No second factor at sign-in.
 - TLS checks do not test STARTTLS services (mail on 25 or 587) or certificate revocation.
 - VSOL OLTs: standard SNMP values only. Huawei OLT ports and ONTs: SNMP only.
 - Speech in other languages is translated by the model into English text, so names need a careful look.

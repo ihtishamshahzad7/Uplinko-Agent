@@ -16,7 +16,7 @@ One server, one address, many clients. A client account is a separate workspace 
 
 You can add more sign-ins to one account, block a single one, reset passwords, choose what the client may do, and limit the number of devices and the document storage. Your internal notes are never shown to the client.
 
-As the administrator you can open every workspace. Saved assistant chats are visible only to the person who had them. Viewing a client's secret needs your password and is recorded.
+As the administrator you can open every workspace. Saved assistant chats are visible only to the person who had them. Stored secrets cannot be viewed, not by you either. If a client lost the phone for two-factor sign-in, use **Reset two-factor** next to the sign-in.
 
 ## For the client
 

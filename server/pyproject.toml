@@ -1,13 +1,13 @@
 [project]
 name = "uplinko-agent"
-version = "1.5.1"
+version = "1.6.0"
 description = "Uplinko Agent - self-hosted network intelligence agent. Designed by DadaDevourer."
 requires-python = ">=3.12"
 # Direct dependencies only. The exact, tested set (with transitive packages) is in requirements.txt.
 dependencies = [
   "fastapi", "uvicorn[standard]", "pydantic>=2", "pydantic-settings", "sqlalchemy>=2", "alembic",
   "psycopg[binary]", "httpx", "argon2-cffi", "cryptography", "openpyxl", "defusedxml", "python-multipart",
-  "netmiko", "paramiko>=5", "pysnmp>=7", "dnspython", "faster-whisper", "av", "numpy", "pypdf",
+  "netmiko", "paramiko>=5", "pysnmp>=7", "dnspython", "faster-whisper", "av", "numpy", "segno", "pypdf",
 ]
 
 [tool.pytest.ini_options]

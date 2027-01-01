@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { api, when, type Row } from "../api";
 import { useApp, useCanEdit, useGroupQuery } from "../ctx";
 import { custom, CustomList, RecordForm, saveRecord, type F, type Values } from "../RecordForm";
-import { Button, Confirm, Empty, ErrorNote, Loading, Modal, Note, Page, Scroll, Severity } from "../ui";
+import { Button, Confirm, Empty, ErrorNote, Loading, Note, Page, Scroll, Severity } from "../ui";
 
 const opts = (r?: Row[]) => r?.map((x) => [x.id, x.name] as [number, string]);
 /** Fields that link a record to a customer or a device. */
@@ -104,14 +104,13 @@ export function Reminders() {
 const SECRET: [string, string][] = [["wireguard_private_key", "WireGuard private key"], ["wireguard_preshared_key", "WireGuard preshared key"], ["password", "Password"], ["snmp_community", "SNMP community"], ["certificate_key", "Certificate key"], ["other", "Other"]];
 
 export function Secrets() {
-  const gid = useApp().group!.id, refresh = useRefresh(), q = useGroupQuery("/secrets"), [form, setForm] = useState<Values | null>(null), [ask, setAsk] = useState<Row | null>(null), [shown, setShown] = useState<{ name: string; value: string } | null>(null), [del, setDel] = useState<Row | null>(null);
+  const gid = useApp().group!.id, refresh = useRefresh(), q = useGroupQuery("/secrets"), [form, setForm] = useState<Values | null>(null), [swap, setSwap] = useState<Row | null>(null), [del, setDel] = useState<Row | null>(null);
   return (
-    <Page title="Secrets" intro="Encrypted on the server. The assistant, searches, logs and exports never contain them. Viewing one needs your password and is written to the history." actions={<Button kind="main" onClick={() => setForm({ kind: "wireguard_private_key" })}>Store secret</Button>}>
+    <Page title="Secrets" intro="Encrypted on the server. The assistant, searches, logs and exports never contain them. Nobody can view one again: it can only be replaced or deleted. Keep what you have to look up in a password manager." actions={<Button kind="main" onClick={() => setForm({ kind: "wireguard_private_key" })}>Store secret</Button>}>
       <ErrorNote error={q.error} />
-      {q.isPending ? <Loading /> : !q.data?.length ? <Empty>No secrets stored yet.</Empty> : <Scroll><table className="tbl"><thead><tr><th>Name</th><th>Type</th><th>Username</th><th>Last viewed</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{q.data.map((s) => <tr key={s.id}><td className="font-semibold">{s.name}</td><td>{SECRET.find((k) => k[0] === s.kind)?.[1]}</td><td className="font-mono text-[13px]">{s.username}</td><td>{when(s.last_viewed_at)}</td><td className="text-right whitespace-nowrap"><Button kind="quiet" onClick={() => setAsk(s)}>View</Button><Actions onEdit={() => setForm(s)} onDelete={() => setDel(s)} /></td></tr>)}</tbody></table></Scroll>}
+      {q.isPending ? <Loading /> : !q.data?.length ? <Empty>No secrets stored yet.</Empty> : <Scroll><table className="tbl"><thead><tr><th>Name</th><th>Type</th><th>Username</th><th>Last changed</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{q.data.map((s) => <tr key={s.id}><td className="font-semibold">{s.name}</td><td>{SECRET.find((k) => k[0] === s.kind)?.[1]}</td><td className="font-mono text-[13px]">{s.username}</td><td>{when(s.updated_at)}</td><td className="text-right whitespace-nowrap"><Button kind="quiet" onClick={() => setSwap(s)}>Replace</Button><Actions onEdit={() => setForm(s)} onDelete={() => setDel(s)} /></td></tr>)}</tbody></table></Scroll>}
       {form && <RecordForm title={form.id ? "Edit secret" : "Store secret"} initial={form} onClose={() => setForm(null)} submit={saveRecord("/secrets", gid, form.id)} fields={[{ key: "name", label: "Name", required: true, hint: "Do not write the secret itself here." }, { key: "kind", label: "Type", type: "select", options: SECRET }, { key: "username", label: "Username, if any" }, { key: "secret", label: "Secret", type: "password", nullable: true, required: !form.id, hint: form.id ? "Leave empty to keep the stored one." : undefined }]} />}
-      {ask && <RecordForm title={`View ${ask.name}`} action="View" initial={{}} onClose={() => setAsk(null)} submit={(b) => api(`/secrets/${ask.id}/view`, { body: b })} onDone={(r) => setShown({ name: ask.name, value: (r as { value: string }).value })} fields={[{ key: "password", label: "Your password", type: "password", required: true }]} />}
-      {shown && <Modal title={shown.name} onClose={() => setShown(null)}><pre className="input font-mono break-all whitespace-pre-wrap select-all">{shown.value}</pre></Modal>}
+      {swap && <RecordForm title={`Replace ${swap.name}`} action="Replace" initial={{}} onClose={() => setSwap(null)} submit={(b) => api(`/secrets/${swap.id}`, { method: "PUT", body: { name: swap.name, kind: swap.kind, username: swap.username, secret: b.secret } })} onDone={refresh} fields={[{ key: "secret", label: "New secret", type: "password", required: true, hint: "The stored one is overwritten and cannot be brought back." }]} />}
       {del && <Confirm title={`Delete ${del.name}?`} text="The secret cannot be recovered afterwards, except from a server backup." action="Delete secret" onClose={() => setDel(null)} onYes={async () => { await api(`/secrets/${del.id}`, { method: "DELETE" }); refresh(); }} />}
     </Page>
   );

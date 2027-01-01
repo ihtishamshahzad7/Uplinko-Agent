@@ -444,6 +444,7 @@ def test_18_offline_pending_upload_reconnect_and_recovery(app, server):
 
 def test_19_password_change_and_download(app):
     app.nav("Settings")
+    app.click("Password, two-factor sign-in and sessions")
     app.click("Change password")
     app.fill("Current password", "Fiber-password-1")
     app.fill("New password", "Fiber-password-2")

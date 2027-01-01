@@ -28,6 +28,8 @@
 - **Updates**: the server and the Windows program load only from the releases of this one project on GitHub, over HTTPS, and only a newer version. The server makes and compares a backup first. The Windows program compares the SHA-256 checksum of the installer with the one in the release.
 - **The AI model executes nothing.** It proposes steps; the server checks permissions and that every name, address and number was written by the person or is stored. Otherwise it asks. Deleting always needs a yes to the exact record.
 - **Language models outside your network** are off. If an administrator adds one, it must be marked as external, and it is left out of everything that contains records, instructions or preferences. Its key is stored encrypted and never shown.
+- **Two-factor sign-in** (TOTP, RFC 6238) is optional, or required by the administrator. The key is stored encrypted, recovery codes only as hashes, and each code works once. It is asked for only after the right password. Who has root on the server can turn it off for anybody.
+- **Stored secrets cannot be read back** over the program, by nobody. Who has root on the server has the key of the encryption.
 - Personal memory, reminders from the chat and the search index of private notes have the same database policy as private notes: only the owner can read them, not an administrator either.
 
 ## Your part
@@ -41,7 +43,6 @@
 
 - **The administrator sees client data**, and holds the server key that decrypts secrets. Tell your clients. Secrets protect against leaks through lists, logs, exports and the AI, not against the person who runs the server.
 - **Whoever controls the GitHub project controls the updates.** Releases are not signed with a key of their own. Protect the GitHub account with two-factor sign-in.
-- **No second factor** at sign-in yet. This matters most when the page is open to the internet.
 - **Old Cisco software.** SSH servers that offer only SHA-1 are refused on purpose. See docs/DEVICE_SETUP.md for alternatives.
 - **First contact is trusted.** The key a device shows the first time is accepted. Make the first connection over a trusted path.
 - **SNMP v1 and v2c, Telnet and syslog** have no encryption. Use them only inside a management network or tunnel. The sender of a UDP log message can be forged.

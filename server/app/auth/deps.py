@@ -1,10 +1,12 @@
+from datetime import timedelta
 from typing import Annotated, Any
 
 from fastapi import Cookie, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from ..database.session import get_db, set_scope
+from ..core import runtime
+from ..database.session import get_db, set_scope, system_session
 from ..models import AuditLog, Group, User, UserSession, now
 from .security import hash_token
 
@@ -21,6 +23,10 @@ def session_user(request: Request, db: DB, uplinko_session: Annotated[str | None
     user = db.get(User, s.user_id) if s and s.expires_at > now() else None
     if not user or not user.is_active:
         raise HTTPException(401, "Session expired. Sign in again.")
+    if not s.last_seen_at or s.last_seen_at < now() - timedelta(minutes=5):
+        with system_session() as sdb:  # of its own, because reading requests do not save anything
+            sdb.execute(update(UserSession).where(UserSession.id == s.id).values(last_seen_at=now()))
+            sdb.commit()
     seen = request.headers.get("x-uplinko-seen", "")
     user.seen = int(seen) if seen.isdigit() and len(seen) < 19 else None
     return scoped(db, user)
@@ -41,9 +47,18 @@ def scoped(db: Session, user: User) -> User:
     return user
 
 
-def current_user(user: Annotated[User, Depends(session_user)]) -> User:
+def must_set_two_factor(db: Session, user: User) -> bool:
+    if user.totp_on:
+        return False
+    rule = runtime.system(db)["require_two_factor"]
+    return rule == "all" or (rule == "admins" and user.role.name == "admin")
+
+
+def current_user(db: DB, user: Annotated[User, Depends(session_user)]) -> User:
     if user.must_change_password:
         raise HTTPException(403, "Change your temporary password first")
+    if must_set_two_factor(db, user):
+        raise HTTPException(403, "The administrator requires two-factor sign-in. Set it up first; a program older than 1.3.0 has to be updated for it.")
     return user
 
 

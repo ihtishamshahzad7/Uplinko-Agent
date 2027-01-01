@@ -299,3 +299,49 @@ test("settings: an administrator updates the server with a password and orders t
   await waitFor(() => expect((calls.find((c) => c.method === "PUT" && c.url === "/system/ai")?.body as { models: { model: string }[] }).models.map((m) => m.model)).toEqual(["qwen3:14b", "qwen3:8b"]));
   user.role = "engineer";
 });
+
+test("sign in: the code of the app is asked for only after the right password", async () => {
+  signedIn = false; const plain = fetch; let sent: Record<string, string>[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, o: RequestInit = {}) => {
+    if (url !== "/api/auth/login") return plain(url, o);
+    const b = JSON.parse(o.body as string); sent.push(b);
+    if (b.code === "123456") { signedIn = true; return new Response(JSON.stringify(user)); }
+    return new Response(JSON.stringify({ detail: { message: b.code ? "The code is wrong" : "Enter the code", second_factor: true } }), { status: 401 });
+  }));
+  open();
+  fireEvent.change(await screen.findByLabelText("Username"), { target: { value: "eng" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "good" } });
+  expect(screen.queryByLabelText("Code")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  const code = await screen.findByLabelText("Code"); expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.change(code, { target: { value: "000000" } }); fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("The code is wrong");
+  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "123456" } }); fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(await screen.findByRole("heading", { name: "Fiber Zone" })).toBeTruthy();
+  expect(sent.map((s) => s.code)).toEqual([undefined, "000000", "123456"]);
+});
+
+test("security: turning two-factor on shows picture, key and recovery codes; the codes must be confirmed", async () => {
+  Object.assign(user, { two_factor: false }); routes["/auth/sessions"] = [{ id: 1, program: "Edge on Windows", address: "10.0.0.5", signed_in_at: "2027-01-01T10:00:00Z", last_seen_at: null, ends_at: "2027-01-02T10:00:00Z", this_one: true }];
+  routes["/auth/two-factor/setup"] = { key: "ABCDEFGH", qr: ["101", "010", "101"] }; routes["/auth/two-factor/enable"] = { recovery_codes: ["AAAAA-BBBBB", "CCCCC-DDDDD"] };
+  open("/password");
+  expect(await screen.findByText("Edge on Windows")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  fireEvent.change(await screen.findByLabelText("Your password"), { target: { value: "good" } }); fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("img", { name: /QR code/ })).toBeTruthy(); expect(screen.getByText("ABCD EFGH")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Code from the app"), { target: { value: "123456" } }); fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByText("AAAAA-BBBBB")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Done" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText("I have kept the codes")); fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.queryByText("AAAAA-BBBBB")).toBeNull());
+  delete (user as { two_factor?: boolean }).two_factor;
+});
+
+test("secrets: replaced, never shown", async () => {
+  user.permissions.push("secrets.use"); routes["/secrets"] = [{ id: 4, name: "WG key", kind: "password", username: "x", updated_at: null }]; open("/secrets");
+  expect(await screen.findByText("WG key")).toBeTruthy(); expect(screen.queryByRole("button", { name: "View" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+  fireEvent.change(await screen.findByLabelText("New secret"), { target: { value: "n3w" } }); fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Replace", hidden: true }));
+  await waitFor(() => expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/secrets/4", body: { name: "WG key", secret: "n3w" } }));
+  user.permissions.pop();
+});

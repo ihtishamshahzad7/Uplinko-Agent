@@ -301,6 +301,7 @@ pub fn forget_session() {
 }
 
 pub fn run() {
+    let _ = uplinko_client_core::net::VERSION.set(env!("CARGO_PKG_VERSION"));
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
