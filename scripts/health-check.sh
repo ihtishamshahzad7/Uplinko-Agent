@@ -16,8 +16,15 @@ port=$(setting HTTPS_PORT); bind=$(setting BIND_ADDRESS); [[ -n $bind && $bind !
 if curl -fsS --noproxy '*' --cacert "$ETC_DIR/certs/server.crt" --connect-to "::$bind:${port:-443}" --max-time 10 \
     "https://$(openssl x509 -in "$ETC_DIR/certs/server.crt" -noout -subject -nameopt multiline | sed -n 's/ *commonName *= //p'):${port:-443}/api/health" >/dev/null; then ok "HTTPS and API"
 else fail "HTTPS or API not answering"; fi
-model=$(setting OLLAMA_MODEL)
-if compose exec -T ollama ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$model"; then ok "AI model $model"; else warn "AI model $model is not installed (sudo uplinko-agent models)"; fi
+installed=$(compose exec -T ollama ollama list </dev/null 2>/dev/null | awk 'NR > 1 {print $1}')
+for k in OLLAMA_FAST_MODEL OLLAMA_MODEL; do
+  m=$(setting $k); [[ -n $m && $m != off ]] || continue
+  [[ $k == OLLAMA_MODEL ]] && what="planning and questions" || what="conversation"
+  if grep -qxF "$m" <<<"$installed"; then ok "AI model $m, for $what"; else warn "AI model $m, for $what, is not installed (sudo uplinko-agent models)"; fi
+done
+compose exec -T ollama ollama ps </dev/null 2>/dev/null | awk 'NR > 1 {print "         in memory: " $1 ", " $3 " " $4}'
+id=$(compose ps -q ollama 2>/dev/null)
+[[ -z $id ]] || echo "         AI limits: $(docker stats --no-stream --format '{{.MemUsage}}' "$id"), $(setting AI_CPUS) processors, $(setting OLLAMA_NUM_THREAD) threads"
 if compose exec -T api python -c 'import sys; from app.voice_engine.engine import installed; sys.exit(not installed())' 2>/dev/null; then ok "Speech model"; else warn "Speech model is not installed (sudo uplinko-agent models)"; fi
 if systemctl is-active --quiet uplinko-wg-status.timer; then ok "WireGuard status reader"; else warn "WireGuard status reader is not active"; fi
 if systemctl is-active --quiet uplinko-control.path; then ok "Backup from the web page"; else warn "uplinko-control.path is not active; backups cannot be started from the web page"; fi

@@ -1,5 +1,33 @@
 # Release notes
 
+## 1.8.0 (2027-01-02)
+
+**Conversation is no longer a job.** Migration 0010 adds the table `agent_messages` and one column; nothing that is stored is changed, and earlier conversation is still shown. Contains everything of 1.7.0, which was not published.
+
+- **A path of its own** (`POST /api/agent/messages`): greetings, introductions, replies and questions about records are answered at once by threads that do nothing else. No row is made in the task table. A task is created only for real work, and the message points to it
+- **Order and context**: what one person writes is answered in the order in which it was written, each answer knows the ones before. Different people do not wait for each other
+- **A long collection holds up nothing**: a greeting is answered beside it, and other work of the same person runs beside it (up to three tasks; changes still one after the other)
+- **Facts are neither saved silently nor lost.** "Remember that ..." stores. A fact that is only mentioned is confirmed in your own words with the question "Shall I remember that?"; until you answer, the Agent knows it in the conversation and says that it is not saved
+- "What do you know about my organization?" is answered from what you told and what is stored
+- **Each model has processors of its own.** When both used all of them, a greeting took up to 19 seconds while the other model planned; now 1 to 2
+- The same message or instruction sent twice while the first is open is one. Stop works for waiting and for running messages and tasks
+- **Waiting and thinking are measured apart** for every message: in the log, in the answer, and for administrators at `/api/agent/speed`
+- "please arrange ..." is always work, whatever a small model thinks of it. "yes" to a friendly question can not confirm an earlier deletion
+
+## 1.7.0 (2027-01-02)
+
+**The Agent answers in seconds.** No database migration; `sudo uplinko-agent rollback` goes back. The upgrade changes the AI settings of the server once and prints each change.
+
+- **Corrected: the AI ran from the disk.** The installer gave the AI service half of the memory. On a server with 11 GB that was 5 GB, while qwen3:8b with its context needs almost 7, so the rest was read from swap for every word. Memory, processors and threads are now fitted to the server, swap is not used for models any more, and a model that does not fit says so
+- **Two small models instead of one large**: `qwen3:1.7b` talks and sorts messages, `qwen3:4b-instruct` plans and answers questions. Each stands in for the other. Both stay loaded and have read their instructions before the first message
+- **Three ways**: conversation goes to the fast model and plans nothing; questions about records are looked up first and explained in one request; work is planned, carried out and read back. Free words are sorted by the model, not by a list of words; if the model and the words disagree, the strong model decides, so nothing is lost
+- **Answers appear while they are written**, and Stop ends the model at once
+- Prompts begin with what never changes, so a model reads that only once. The planner gets the names that fit the message, not all of them
+- Conversation has a line of its own and does not wait behind a long plan
+- An answer about your own records that the model gave without looking anything up is not shown any more
+- New: `sudo uplinko-agent test-ai` (the eight acceptance tests with the real model, database, a restart and several people at once), `benchmark --choose` (compares models on this server and uses the best), `tune`
+- After an update with the button, the new models load in the background; until then the old one answers
+
 ## 1.6.0 (2027-01-02)
 
 **Sign-in and stored secrets are safer.** Migration `0009` adds some columns. Nothing changes for anybody until two-factor sign-in is turned on.

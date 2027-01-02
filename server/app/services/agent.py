@@ -8,10 +8,12 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from typing import Any
 
+import psycopg
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import HTTPException
@@ -25,12 +27,14 @@ from ..ai_engine import ollama, planner, profile, tools
 from ..auth.deps import check_group, permissions, scoped
 from ..connectors import icmp
 from ..core import aiqueue
+from ..core.config import get_settings
 from ..core.crypto import decrypt, encrypt
 from ..core.net import is_authorized
 from ..core.redact import has_secret, redact
 from ..database.session import session, system_session
 from ..models import (
     AgentTask,
+    Alert,
     DeviceCredential,
     DeviceGroup,
     DeviceInterface,
@@ -96,7 +100,10 @@ class Job:
         self.new_network = False               # this instruction created the network
         self.confirmed = False                 # the person said yes to the question of the task before
         self.memory = assistant.Memory()
-        self.local = now()
+        self.local = self.since = now()        # since: when the words were written; what came later is not "before"
+        self.light = False                     # a message of a conversation: answers from records at once, and hands everything that takes longer to a task
+        self.route = ""                        # what the conversation found this to be, before it became a task
+        self.waited = 0.0                      # seconds in the line of a model
         self.text = ""
         self.ai_problem = ""                   # why the AI model could not help
         self.sources: set[str] = set()
@@ -181,16 +188,49 @@ class Job:
         return _question(self, question, intake.read(question if question.rstrip().endswith("?") else question + "?", self.devices(), [self.g.name]))[1]
 
 
+# What a running task has written so far. It lives in the memory of the AI process, which also answers the clients that wait for it, so that
+# words appear while the model writes them, without a database write for each.
+live: dict[int, dict] = {}
+
+
+class Deeper(Exception):  # noqa: N818  not an error: the message needs more than a conversation may take
+    pass
+
+
+def _show(job: Job, behind: str = "") -> Callable[[str], None]:
+    """Hands the text of the model to the waiting client, and stops the model if the person pressed Stop."""
+    looked = time.monotonic()
+
+    def show(text: str) -> None:
+        nonlocal looked
+        if job.tid in live:
+            live[job.tid]["text"] = redact(text) + behind
+            live[job.tid]["n"] += 1
+            if text.strip():
+                live[job.tid].setdefault("first", time.monotonic())
+        if time.monotonic() - looked > (0 if job.light else 0.7):
+            looked = time.monotonic()
+            if _cancelled(job.tid):
+                raise Stop("Stopped, as you asked. What was finished before stays saved.")
+    return show
+
+
 def _cancelled(tid: int) -> bool:
+    if tid < 0:    # a message of a conversation. Its progress is in the memory of this process only, under its number with a minus
+        return bool(live.get(tid, {}).get("stop"))
     with system_session() as db:
         return bool((db.scalar(select(AgentTask.pending).where(AgentTask.id == tid)) or {}).get("stop"))
 
 
 def _update(tid: int, **values: Any) -> None:
     """Progress is written in a transaction of its own, so that it is visible while the work itself is not finished."""
-    with system_session() as db:
-        db.execute(update(AgentTask).where(AgentTask.id == tid).values(**values))
-        db.commit()
+    if tid > 0:
+        with system_session() as db:
+            db.execute(update(AgentTask).where(AgentTask.id == tid).values(**values))
+            db.commit()
+    if (x := live.get(tid)) and (new := {k: v for k, v in values.items() if k in ("steps", "kind")}):
+        x.update(new)
+        x["n"] += 1
 
 
 # ---------------------------------------------------------------- giving an instruction
@@ -235,19 +275,28 @@ def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tu
     return db.get(Group, g.id), f"I created the network {g.name}."
 
 
-def submit(db: Session, user: User, g: Group | None, text: str, secrets: list[str], note: str, document_id: int | None, timezone: str = "UTC", source: str = "chat") -> AgentTask:
-    t = AgentTask(group_id=g.id if g else None, owner_id=user.id, source=source, timezone=timezone, instruction=text, sealed=encrypt(json.dumps(secrets)) if secrets else "", document_id=document_id,
+def submit(db: Session, user: User, g: Group | None, text: str, secrets: list[str], note: str, document_id: int | None, timezone: str = "UTC", source: str = "chat", route: str = "") -> AgentTask:
+    """The same words while the first instruction is still open are the same instruction, sent twice. With a password in them they are not compared, because it is not visible here."""
+    db.execute(select(func.pg_advisory_xact_lock(7_000_000 + user.id)))    # two requests at the same moment
+    if not secrets and document_id is None and (same := db.scalar(select(AgentTask).where(AgentTask.owner_id == user.id, AgentTask.status.in_(("pending", "running")), AgentTask.instruction == text, AgentTask.group_id == (g.id if g else None),
+                                                                                       AgentTask.created_at > now() - timedelta(minutes=10)).order_by(AgentTask.id.desc()).limit(1))):
+        db.commit()
+        return same
+    t = AgentTask(group_id=g.id if g else None, owner_id=user.id, source=source, source_ref=route, timezone=timezone, instruction=text, sealed=encrypt(json.dumps(secrets)) if secrets else "", document_id=document_id,
                   result={"note": note} if note else {})
     db.add(t)
+    db.execute(select(func.pg_notify("agent_tasks", "")))   # wakes the AI process at the moment of the commit
     db.commit()
     return t
 
 
 # ---------------------------------------------------------------- running
 def claim(db: Session) -> int | None:
-    """The oldest waiting task of a person who has none running. A task whose process died is taken up again."""
+    """The oldest waiting task of a person who has none running, apart from long ones. A task whose process died is taken up again."""
     t = now()
-    busy = select(AgentTask.owner_id).where(AgentTask.status == "running", AgentTask.lease_until >= t)
+    running = (AgentTask.status == "running") & (AgentTask.lease_until >= t)
+    # One piece of work at a time, in order. Beside it, up to two that only wait for devices.
+    busy = select(AgentTask.owner_id).where(running, AgentTask.owner_id.is_not(None)).group_by(AgentTask.owner_id).having(or_(func.count().filter(AgentTask.lane != "long") > 0, func.count() > 2))
     q = (select(AgentTask).where(or_((AgentTask.status == "pending") & AgentTask.owner_id.not_in(busy), (AgentTask.status == "running") & (AgentTask.lease_until < t)))
          .order_by(AgentTask.id).limit(1).with_for_update(skip_locked=True))
     a = db.scalar(q)
@@ -265,11 +314,13 @@ def run(tid: int) -> None:
         if not t:
             return
         owner, gid, text, note, doc, tz = t.owner_id, t.group_id, t.instruction, (t.result or {}).get("note", ""), t.document_id, t.timezone
+        since, route = t.created_at, t.source_ref
         secrets, attempts = json.loads(decrypt(t.sealed)) if t.sealed else [], t.attempts
     if attempts > 3:
         _update(tid, status="failed", finished_at=now(), sealed="", answer="This instruction was interrupted three times, so it was given up. Give it again.")
         return
-    job, status, answer = None, "failed", ""
+    job, status, answer, began = None, "failed", "", time.monotonic()
+    live[tid] = {"n": 0, "text": "", "steps": [], "kind": ""}
     requests: list[dict] = []
     ollama.trace.set(requests)
     try:
@@ -279,8 +330,9 @@ def run(tid: int) -> None:
                 raise Stop("The account that gave this instruction is not active any more.")
             scoped(db, user)
             job = Job(tid, db, user, check_group(db, user, gid) if gid else None, secrets)
+            job.route = route if route in ("look", "work") else ""
             job.new_network = note.startswith("I created the network")
-            job.local, job.text, job.memory = now().astimezone(assistant.zone(tz)), text, assistant.recall(db, tid, user.id, gid)
+            job.local, job.text, job.since, job.memory = now().astimezone(assistant.zone(tz)), text, since, assistant.recall(db, user.id, gid, since)
             status, answer = _carry_out(job, text, doc)
     except Stop as e:
         answer = str(e)
@@ -295,8 +347,9 @@ def run(tid: int) -> None:
     result: dict = {"note": note} if note else {}
     if job:
         job.done(state="done" if status != "failed" else "failed")
-        result |= {"saved": job.saved[:300], "read": job.read, "missing": job.missing[:100], "questions": job.questions, "problems": job.problems, "focus": job.focus, "sources": sorted(job.sources), "choices": job.choices, "waiting": bool(job.pending), "ai": requests[-12:]}
+        result |= {"saved": job.saved[:300], "read": job.read, "missing": job.missing[:100], "questions": job.questions, "problems": job.problems, "focus": job.focus, "sources": sorted(job.sources), "choices": job.choices, "waiting": bool(job.pending), "ai": requests[-12:], "queue": round(job.waited, 2), "seconds": round(time.monotonic() - began, 1)}
     _update(tid, status=status, answer=redact((note + "\n" if note else "") + answer), result=json.loads(redact(json.dumps(result, default=str))), plan=job.plan if job else [], pending=json.loads(redact(json.dumps(job.pending))) if job else {}, sealed="", finished_at=now(), lease_until=None)
+    live.pop(tid, None)
 
 
 def _carry_out(job: Job, text: str, document_id: int | None) -> tuple[str, str]:
@@ -320,7 +373,16 @@ def _carry_out(job: Job, text: str, document_id: int | None) -> tuple[str, str]:
     if text:
         r = intake.read(text, job.devices(), [g.name])
         only_words = r.kind == "store" and r.rest and not (r.devices or r.links or r.vlans or r.lans or r.wireguard or r.unplaced or r.collect)
-        if only_words or (r.kind == "question" and not steps and _foreign(text)):
+        route = "" if steps else job.route or _sort(job, text, r, bool(only_words))
+        if route == "talk":
+            _update(job.tid, kind="chat")
+            job.done("conversation")
+            return _talk(job, text)
+        if route == "keep" and only_words:
+            return _network(job, text, r)
+        if route == "look" and r.kind == "store":
+            r = intake.read(text.rstrip(" .!") + "?", job.devices(), [g.name])
+        elif only_words or route == "work" or (r.kind == "question" and not steps and _foreign(text)):
             more, by, r = _plan(job, text, r)
             steps += more
     if steps:
@@ -360,7 +422,8 @@ def _network(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
              "config": "a device configuration", "rename": "rename a device"}
     if not job.told:
         _update(job.tid, kind=r.kind[:12])
-    job.plan.append({"tool": r.kind, "args": {}, "by": "rules", "state": "done", "result": ""})
+    if r.kind != "chat":
+        job.plan.append({"tool": r.kind, "args": {}, "by": "rules", "state": "done", "result": ""})
     job.done(f"{kinds.get(r.kind, 'a request')}, network {g.name}")
     if r.kind == "chat":
         return _talk(job, text)
@@ -395,6 +458,43 @@ def _network(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
     return _finish(job, r, ids)
 
 
+# Words that say by themselves that a question is about the person's own records. Everything else is sorted by the model.
+OWN = re.compile(r"\b(?:my|our|ours|mine|i\s+have|we\s+have|do\s+(?:i|we)|did\s+(?:i|we)|saved|stored|recorded|mer[aei]|mujhe|hamar[aei]|humar[aei]|maine|dikhao|dikha\s*do)\b", re.I)
+_TEXTBOOK = re.compile(r"\b(?:explain|difference\s+between|what\s+(?:is|are)\s+(?:an?\s+)?\w+\s*\??$|how\s+does|meaning\s+of|stand\s+for)\b", re.I)
+_ASKS = re.compile(r"\?|\b(?:what|which|who|where|when|why|how|kya|kia|kaun|kon\w*|kitn\w+|kahan|kab|kyu?n|kaise)\b", re.I)
+
+
+def _sort(job: Job, text: str, r: intake.Read, only_words: bool) -> str:
+    """Conversation, a question about records, a fact to keep, or work: for free words the fast model decides, in well under a second.
+
+    Where the words are certain, no model is asked. Where the model contradicts what the words show, the answer is "work": the strong model then
+    looks at it, so that a fact or a request is never lost as small talk. Empty: nothing was decided and the rules go on as they are."""
+    if r.kind == "question":
+        if r.names or (r.types and not _TEXTBOOK.search(text)) or OWN.search(text) or words.TOLD.search(text):
+            return "" if not _foreign(text) else "work"
+    elif not only_words:
+        return ""
+    elif r.names or len(text) > 600 or words.REQUEST.search(text):
+        return "work"     # "please arrange a place for ..." is never small talk, whatever a small model thinks of it
+    if _no_model(job):
+        return ""
+    job.detail("conversation, question or work?")
+    job.db.commit()
+    try:
+        with aiqueue.fast.turn(job.user.id) as waited:
+            job.waited += waited
+            route = chat_agent.sort(text)
+    except (ollama.AIError, HTTPException) as e:
+        log.warning("Task %s: not sorted (%s)", job.tid, getattr(e, "detail", e))
+        return ""
+    if r.kind == "question":
+        polite = re.match(r"\W*(?:please\s+)?(?:can|could|will|would)\s+you\b", text, re.I)
+        if route == "look" and _TEXTBOOK.search(text):
+            return "talk"   # no word points to the person's own records: "what is the difference between OSPF and BGP?"
+        return route if route == "talk" else "work" if _foreign(text) or (route == "work" and polite) else ""
+    return "work" if route == "look" and not _ASKS.search(text) else route or "work"
+
+
 def _foreign(text: str) -> bool:
     """Words that the English rules cannot read."""
     return bool(re.search(r"[\u0600-\u06FF\u0900-\u097F]", text))
@@ -408,11 +508,12 @@ def _plan(job: Job, text: str, r: intake.Read) -> tuple[list, str, intake.Read |
         job.ai_problem = problem
         return [], "rules", r
     job.detail("the AI model is planning")
-    history = "\n".join(f"Before, the person said: {t.instruction[:200]}\nYou answered: {(t.answer or '')[:300]}" for t in reversed(job.memory.recent[:3]))
+    history = "\n".join(f"Before, the person said: {t.instruction[:200]}\nYou answered: {(t.answer or '')[:200]}" for t in reversed(job.memory.recent[:2]))
     job.db.commit()
     try:
-        with aiqueue.model.turn(job.user.id):
-            p = planner.propose(text, assistant.context(job.db, job.g), "; ".join(n.body[:160] for n in assistant.preferences(job.db, job.user.id)), job.local, history)
+        with aiqueue.model.turn(job.user.id) as waited:
+            job.waited += waited
+            p = planner.propose(text, assistant.context(job.db, job.g, f"{text}\n{history}"), "; ".join(n.body[:160] for n in assistant.preferences(job.db, job.user.id)), job.local, history)
     except (ollama.AIError, HTTPException) as e:
         job.ai_problem = str(getattr(e, "detail", e))
         log.warning("Task %s: no plan (%s)", job.tid, job.ai_problem)
@@ -442,23 +543,43 @@ def _no_model(job: Job) -> str:
 
 
 def _facts(job: Job, text: str) -> str:
-    """What the model may know in a conversation: the person, its own memory, the time, and the state of the open network. No password is in any of it."""
+    """What the model may know in a conversation. Short, because every word of it has to be read before the first word of the answer. No password is in any of it."""
     db, u = job.db, job.user
-    out = [f"Local time: {job.local:%A %d %B %Y, %H:%M}", f"The person: {u.full_name or u.username}, {u.role.name}" + (f", of {u.tenant.name}" if u.tenant else "")]
-    if mine := assistant.personal(db, u.id)[:12]:
-        out.append("What the person told about itself: " + "; ".join(redact(n.body)[:200] for n in mine))
+    out = [f"The person: {u.full_name or u.username}, {u.role.name}" + (f", of {u.tenant.name}" if u.tenant else "")]
+    if mine := assistant.personal(db, u.id)[:8]:
+        out.append("What the person told about itself: " + "; ".join(redact(n.body)[:140] for n in mine))
     if job.g is None:
-        return "\n".join([*out, "No network is stored yet."])
-    devices = list(db.scalars(select(NetworkDevice).where(NetworkDevice.group_id == job.g.id)))
-    out.append("The open network: " + (answers.summary(db, job.g, devices) if devices else f"{job.g.name}, nothing is stored in it yet"))
-    if down := [d.name for d in devices if d.status == "DOWN"]:
-        out.append(f"Down now: {', '.join(down[:10])}")
-    if not words.talk(text) and (found := _notes(db, job.g.id, text)):
-        out.append(f"Notes that may fit: {found[:800]}")
-    due = list(db.scalars(select(Reminder).where(Reminder.owner_id == u.id, Reminder.status.in_(("pending", "due")), Reminder.due_at < now() + timedelta(days=1)).order_by(Reminder.due_at).limit(5)))
+        out.append("No network is stored yet.")
+    else:
+        devices = db.execute(select(NetworkDevice.name, NetworkDevice.status, NetworkDevice.device_type).where(NetworkDevice.group_id == job.g.id)).all()
+        kinds = {"olt": "OLT", "other": "other device"}
+        each = {k: sum(d.device_type == k for d in devices) for k in sorted({d.device_type for d in devices})}
+        out.append(f"The open network: {job.g.name}: " + (f"{count(len(devices), 'device')} ({', '.join(f'{n} {kinds.get(k, k)}' for k, n in each.items())})" if devices else "nothing is stored in it yet"))
+        if down := [d.name for d in devices if d.status == "DOWN"]:
+            out.append(f"Down now: {', '.join(down[:6])}")
+        if not words.talk(text) and (found := _notes(db, job.g.id, text, exact=True)):
+            out.append(f"Notes that may fit: {found[:500]}")
+    due = list(db.scalars(select(Reminder).where(Reminder.owner_id == u.id, Reminder.status.in_(("pending", "due")), Reminder.due_at < now() + timedelta(days=1)).order_by(Reminder.due_at).limit(3)))
     if due:
         out.append("Reminders until tomorrow: " + "; ".join(f"{x.title} ({x.due_at.astimezone(job.local.tzinfo):%a %H:%M})" for x in due))
+    out.append(f"Local time: {job.local:%A %d %B %Y, %H:%M}")
     return re.sub(r"\[\[([^\]]+)\]\]", lambda m: f"{datetime.fromisoformat(m[1]).astimezone(job.local.tzinfo):%d %b %H:%M}", "\n".join(out))
+
+
+def _history(job: Job, n: int = 3, talk: str = "") -> list[dict]:
+    """The last messages. In a conversation (talk = the message) a report about work is only its first line: a model that reads it again tells it again.
+    Kind "help" is left out there: up to 1.5.0 it was a fixed text."""
+    out = []
+    for t in reversed(job.memory.recent[:n]):
+        said = re.sub(r"\[\[[^\]]*\]\]", "", t.answer or "")
+        if talk and t.kind not in ("chat", "keep"):
+            if t.status == "failed" or t.kind == "help" or words.talk(talk):
+                continue
+            said = said.strip().split("\n")[0][:160]
+        elif talk and t.status == "failed":
+            continue
+        out += [{"role": "user", "content": t.instruction[:300]}, {"role": "assistant", "content": said}]
+    return out
 
 
 def _talk(job: Job, text: str, what: str = "") -> tuple[str, str]:
@@ -467,13 +588,12 @@ def _talk(job: Job, text: str, what: str = "") -> tuple[str, str]:
         job.ai_problem = "your account may not use the AI model"
     else:
         job.step("The AI model is answering")
-        # Kind "help" is left out of the history: up to 1.5.0 it was a fixed text, and a model tends to repeat what it finds there.
-        facts = _facts(job, text)
-        history = [m for t in reversed(job.memory.recent[:4]) if t.status != "failed" and t.kind != "help" for m in ({"role": "user", "content": t.instruction}, {"role": "assistant", "content": re.sub(r"\[\[[^\]]*\]\]", "", t.answer or "")[:500]})]
+        facts, history = _facts(job, text), _history(job, 5, talk=text)
         job.db.commit()
         try:
-            with aiqueue.model.turn(job.user.id):
-                a = chat_agent.converse(job.user.full_name or job.user.username, facts, text, history, what)
+            with aiqueue.fast.turn(job.user.id) as waited:
+                job.waited += waited
+                a = chat_agent.converse(job.user.full_name or job.user.username, facts, text, history, what, _show(job))
             job.sources.add(f"AI model {a['model']}")
             job.done()
             return "answered", a["answer"]
@@ -517,14 +637,18 @@ def _question(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
     db, g = job.db, job.g
     job.step("Looking in the stored records")
     if not r.names and re.search(r"\b(it|its|it's|iska|iski|iske|uska|uski|uske|(?:this|that)\s+(?:device|router|switch|olt|one))\b", text, re.I):
-        last = db.scalar(select(AgentTask).where(AgentTask.group_id == g.id, AgentTask.owner_id == job.user.id, AgentTask.id < job.tid, AgentTask.finished_at > now() - timedelta(hours=2)).order_by(AgentTask.id.desc()).limit(1))
+        last = next((t for t in job.memory.recent if t.kind != "chat" and t.finished_at > now() - timedelta(hours=2)), None)
         d = db.get(NetworkDevice, last.result.get("focus")) if last and last.result.get("focus") else None
         if d and d.group_id == g.id:
             r.names = [d.name]
-    if before := assistant.said_before(db, job.user.id, text, job.local, job.tid):
+    if before := assistant.said_before(db, job.user.id, text, job.local, job.since):
         job.sources.add("your own earlier messages and notes")
         job.done("found in your own history")
         return "completed", before
+    if words.ORGANIZATION_Q.search(text) and not r.names and not r.types:
+        job.sources.add("your own words and stored records")
+        job.done("found in what you told me and in the records")
+        return "completed", assistant.organization(db, g, job.user)
     if hit := assistant.answer(db, g, job.user.id, text) if not r.names else None:
         job.focus = hit[1]
         job.sources.add("stored records")
@@ -533,6 +657,8 @@ def _question(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
     if diagnose.WHY.search(text) and (r.names or r.types or re.search(r"\b(?:network|down|slow|problems?|offline|masla|wrong|everything|health)\b", text, re.I)):
         rows = list(db.scalars(select(NetworkDevice).where(NetworkDevice.group_id == g.id).order_by(NetworkDevice.name)))
         named = [d for d in rows if d.name in r.names]
+        if (named or rows) and job.light:
+            raise Deeper
         if named or rows:
             job.done("comparing states, connections, ports and changes")
             job.focus = named[0].id if named else None
@@ -552,24 +678,53 @@ def _question(job: Job, text: str, r: intake.Read) -> tuple[str, str]:
         job.done("found in notes and documents")
         return "completed", hit
     job.done("nothing that fits")
+    if job.light:
+        raise Deeper
     if problem := _no_model(job):
         job.ai_problem = problem
         return "failed", f"I have nothing stored about this, and I do not guess. To think about it I need the AI model, but {problem}."
-    job.step("Asking the AI model, with read-only access to the records")
+    job.step("The AI model looks through the records that may fit")
     ctx = tools.Ctx(db, job.user, g.id)
-    history = [m for t in reversed(job.memory.recent[:3]) for m in ({"role": "user", "content": t.instruction}, {"role": "assistant", "content": t.answer or ""})]
+    history = _history(job)
     prefs = "; ".join(n.body[:200] for n in assistant.preferences(db, job.user.id))
+    found = _records(job, text, r)
     db.commit()
     try:
-        with aiqueue.model.turn(job.user.id):
-            a = chat_agent.ask(ctx, g, text, history, prefs)
+        with aiqueue.model.turn(job.user.id) as waited:
+            job.waited += waited
+            if short := chat_agent.from_records(text, found, history, prefs, _show(job)):
+                job.sources.add("AI model with stored records")
+                job.done("answered")
+                return "completed", short["answer"]
+            job.step("Searching further, with read-only access to all records")
+            a = chat_agent.ask(ctx, g, text, history, prefs, _show(job), short=True)
     except (ollama.AIError, HTTPException) as e:
         job.ai_problem = str(getattr(e, "detail", e))
         job.done(job.ai_problem, "failed")
         return "failed", f"I have nothing stored about this, and I do not guess. The AI model could not help either. Reason: {job.ai_problem.rstrip('.')}."
+    if not a.get("grounded") and not _TEXTBOOK.search(text):
+        job.done("the model looked nothing up, so its answer is not used")
+        return "completed", "I have nothing stored about this, and I do not guess. Tell me, and I will keep it. For example: Remember that …"
     job.sources.add("AI model with stored records" if a.get("grounded") else "AI model, general knowledge")
     job.done("answered" if a.get("grounded") else "answered without a stored record")
     return "completed", a["answer"] if a.get("grounded") else f"{a['answer']}\n\n(General knowledge of the AI model, not checked and not from your records.)"
+
+
+def _records(job: Job, text: str, r: intake.Read) -> str:
+    """The part of the records that can have to do with the question, not all of them: a model on a processor reads a page in seconds, a database in minutes."""
+    db, g = job.db, job.g
+    devices = list(db.scalars(select(NetworkDevice).where(NetworkDevice.group_id == g.id).order_by(NetworkDevice.name)))
+    out = [answers.summary(db, g, devices)]
+    out += [answers.about(db, d, text, r.wants)[:900] for d in devices if d.name in r.names][:3]
+    if devices and not r.names:
+        out.append("Devices: " + ", ".join(f"{d.name} ({d.device_type}, {d.status})" for d in devices[:40]) + (f" and {len(devices) - 40} more" if len(devices) > 40 else ""))
+    alerts = list(db.scalars(select(Alert).where(Alert.group_id == g.id, Alert.recovered_at.is_(None)).order_by(Alert.id.desc()).limit(6)))
+    out.append("Open alerts: " + ("; ".join(a.title for a in alerts) or "none"))
+    groups = list(db.scalars(select(DeviceGroup.name).where(DeviceGroup.group_id == g.id).limit(30)))
+    out.append("Groups: " + (", ".join(groups) or "none"))
+    if notes := _notes(db, g.id, text):
+        out.append("Notes and documents:\n" + notes[:1200])
+    return redact("\n\n".join(out))[:4500]
 
 
 def _explain(job: Job, question: str, findings: str) -> str:
@@ -579,10 +734,11 @@ def _explain(job: Job, question: str, findings: str) -> str:
         return findings
     job.step("The AI model explains the findings")
     job.db.commit()
+    _show(job)(findings)   # they are complete already, so nobody waits for the explanation to read them
     try:
         with aiqueue.model.turn(job.user.id):
-            text = ollama.chat([{"role": "system", "content": "You explain findings about a network to an engineer. Use only the findings. Add no device, address, number or cause that is not in them. Say what is certain and what is not. At most 6 sentences, English." + (f" The person's preferences: {prefs}" if prefs else "")},
-                                {"role": "user", "content": f"Question: {question}\n\nFindings:\n{findings[:6000]}"}])["content"].split("</think>")[-1].strip()
+            text = ollama.chat([{"role": "system", "content": EXPLAIN}, {"role": "user", "content": f"{'Preferences of the person: ' + prefs + chr(10) if prefs else ''}Question: {question}\n\nFindings:\n{findings[:3500]}"}],
+                               on_text=_show(job, f"\n\n{findings}"), limit=320)["content"].split("</think>")[-1].strip()
     except (ollama.AIError, HTTPException) as e:
         job.done(str(getattr(e, "detail", e)), "failed")
         return findings
@@ -594,6 +750,7 @@ def _explain(job: Job, question: str, findings: str) -> str:
     return f"{text}\n\n{findings}"
 
 
+EXPLAIN = "You explain findings about a network to an engineer. Use only the findings. Add no device, address, number or cause that is not in them. Say what is certain and what is not. At most 4 sentences, English."
 STOPWORDS = {"what", "which", "where", "when", "who", "how", "is", "are", "was", "the", "a", "an", "my", "our", "of", "in", "on", "at", "to", "for", "do", "does", "did", "you", "know", "about", "me", "tell", "show", "give", "have", "has", "i", "it", "that", "this", "and",
              "please", "find", "with", "from", "any", "there", "be", "can", "hai", "ka", "ki", "ke", "kya", "kahan", "batao", "stored", "information", "info", "details", "much", "many", "need", "needs", "we"}
 
@@ -1199,6 +1356,7 @@ def _read(did: int, gid: int, full: bool, wait: float = 60) -> tuple[bool, str]:
 
 def _collect(job: Job, r: intake.Read, ids: list[int]) -> list[int]:
     db, gid = job.db, job.g.id
+    _update(job.tid, lane="long")      # from here on it waits for devices, and holds up nothing else
     job.step("Checking what is already stored")
     rows = list(db.scalars(select(NetworkDevice).where(NetworkDevice.group_id == gid).order_by(NetworkDevice.name)))
     if r.collect:
@@ -1364,11 +1522,46 @@ def _finish(job: Job, r: intake.Read, ids: list[int]) -> tuple[str, str]:
 class Runner:
     """Takes up waiting tasks. It lives in the AI process, so a slow model never holds up the rest of the server."""
 
-    def __init__(self, workers: int = 4):
-        self.pool, self.workers, self.stop, self.running = ThreadPoolExecutor(workers, thread_name_prefix="agent"), workers, threading.Event(), set()
+    def __init__(self, workers: int = 8):
+        self.pool, self.workers, self.stop, self.running, self.wake = ThreadPoolExecutor(workers, thread_name_prefix="agent"), workers, threading.Event(), set(), threading.Event()
 
     def start(self) -> None:
+        from . import chat
+        chat.interrupted()
         threading.Thread(target=self.loop, name="agent-tasks", daemon=True).start()
+        threading.Thread(target=self.listen, name="agent-wake", daemon=True).start()
+        threading.Thread(target=self.ready, name="ai-ready", daemon=True).start()
+
+    def listen(self) -> None:
+        """The database says when an instruction arrives, so none waits for the next look. Without this connection the loop still finds it."""
+        while not self.stop.is_set():
+            try:
+                with psycopg.connect(get_settings().app_db_url.set(drivername="postgresql").render_as_string(hide_password=False), autocommit=True) as c:
+                    c.execute("LISTEN agent_tasks")
+                    while not self.stop.is_set():
+                        for _ in c.notifies(timeout=5):
+                            self.wake.set()
+            except Exception:
+                log.warning("No wake-up calls from the database; looking every 0.7 seconds", exc_info=True)
+                self.stop.wait(10)
+
+    def ready(self) -> None:
+        """Keeps the models loaded: at the start, after a restart of the AI service, and after a change of the models."""
+        warmed: frozenset | None = None
+        too_large: frozenset = frozenset()
+        while not self.stop.is_set():
+            try:
+                if (here := ollama.loaded()) is None:
+                    warmed = None            # the service is away
+                elif here[0] and (here[0] != warmed or here[0] - here[1] - too_large):
+                    start = time.monotonic()
+                    warmed = here[0] if chat_agent.warm() else None
+                    if warmed and (after := ollama.loaded()):
+                        too_large = after[0] - after[1]   # both do not fit at the same time; trying again and again would only make it slower
+                        log.info("AI models ready after %.1f s: %s%s", time.monotonic() - start, ", ".join(sorted(after[1])), f"; not enough memory to keep {', '.join(sorted(too_large))} loaded as well" if too_large else "")
+            except Exception:
+                log.warning("Preparing the AI models failed", exc_info=True)
+            self.stop.wait(5)
 
     def loop(self) -> None:
         first = True
@@ -1387,8 +1580,10 @@ class Runner:
             except Exception:
                 log.exception("Taking up tasks failed")
                 self.stop.wait(5)
-            self.stop.wait(0.7)
+            self.wake.wait(0.7)
+            self.wake.clear()
 
     def close(self) -> None:
         self.stop.set()
+        self.wake.set()
         self.pool.shutdown(wait=False, cancel_futures=True)

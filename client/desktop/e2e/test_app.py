@@ -349,7 +349,7 @@ def test_12_agent_questions_and_notes(app):
     tell("Remember that the password is Canary11x", "not what it belongs to")
     assert "Canary11x" not in app.text() and len(http("fiber", "GET", "/notes?group_id=1")) == 1
     tell("Where is the spare router?", "(note, ")
-    tell("Why is the sky blue?", "General knowledge of the AI model, not checked")  # SIMULATED model, which looked nothing up
+    tell("Who repairs the generator?", "I have nothing stored about this, and I do not guess")  # SIMULATED model, which looked nothing up but answered
     app.shot("agent-notes")
     app.nav("Settings")
     app.nav("Agent")

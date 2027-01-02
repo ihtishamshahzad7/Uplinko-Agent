@@ -237,7 +237,8 @@ def start_update(body: UpdateIn, db: DB, user: Admin) -> dict:
 def _ai(db: DB) -> dict:
     saved = runtime.read(db, "ai") or {}
     return {"models": [{**{k: m.get(k) for k in ("provider", "url", "model", "think", "external")}, "has_key": bool(m.get("key_enc"))} for m in saved.get("models", [])],
-            "embedding": saved.get("embedding", get_settings().embedding_model), "default": get_settings().ollama_model, "state": ollama.status()}
+            "embedding": saved.get("embedding", get_settings().embedding_model), "default": get_settings().ollama_model,
+            "fast": saved.get("fast", get_settings().ollama_fast_model), "state": ollama.status()}
 
 
 @router.get("/system/ai", tags=["system"])
@@ -256,7 +257,8 @@ def set_ai_settings(body: AiIn, db: DB, user: Admin) -> dict:
             raise HTTPException(422, f"{m.url} is outside this network. Mark it as external: it then gets only general questions without any of your records.")
         models.append({"provider": m.provider, "url": m.url.rstrip("/"), "model": m.model, "think": m.think, "external": external or m.external,
                        "key_enc": encrypt(m.key) if m.key else old.get((m.provider, m.url.rstrip("/"), m.model), "")})
-    runtime.write(db, "ai", {"models": models, "embedding": body.embedding})
+    fast = body.fast if body.fast is not None else (runtime.read(db, "ai") or {}).get("fast")
+    runtime.write(db, "ai", {"models": models, "embedding": body.embedding, **({"fast": fast} if fast else {})})
     audit(db, user, "ai_settings", models=[f"{m['provider']} {m['model']}{' (external)' if m['external'] else ''}" for m in models], embedding=body.embedding)
     db.commit()
     ollama.forget()

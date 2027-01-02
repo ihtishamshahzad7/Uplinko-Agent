@@ -52,7 +52,7 @@ class AI(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        self.out({"models": [{"name": "qwen3:8b"}]})
+        self.out({"models": [{"name": "qwen3:1.7b"}, {"name": "qwen3:4b-instruct"}]})
 
     def do_POST(self):
         q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -60,6 +60,8 @@ class AI(BaseHTTPRequestHandler):
         with (CERTS / "ai.log").open("a") as f:
             f.write(json.dumps(q) + "\n")
         user = q["messages"][-1]["content"]
+        if q.get("options", {}).get("num_predict") == 6:   # "what is this message?"
+            return self.out({"message": {"role": "assistant", "content": "look"}})
         fields = set((q.get("format") or {}).get("properties", {}))
         if "devices" in fields:
             text = json.loads(user)["text"]
@@ -109,7 +111,9 @@ def main() -> None:
     from app.services import agent
     agent.is_authorized, agent.icmp = collector.is_authorized, lambda a: False
     if EMPTY:  # no language model at all, so that everything in these tests is done by the server itself
-        s.ollama_url = "http://127.0.0.1:9"
+        s.ollama_url = os.environ.get("UPLINKO_REAL_OLLAMA", "http://127.0.0.1:9")
+        s.ollama_model = s.ollama_fast_model = os.environ.get("UPLINKO_REAL_MODEL", "qwen3:1.7b")
+        s.embedding_model = "off"
     if not KEEP:
         certificate()
         if EMPTY:

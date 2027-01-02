@@ -38,20 +38,28 @@ def app():
     s.stop()
 
 
+def newest():
+    """The newest exchange: of the task, if the message became one, otherwise of the message itself."""
+    x = http("root", "GET", "/agent/messages?limit=1")[0]
+    if x["status"] == "answering" or x["task"] and not x["task"]["finished_at"]:
+        return None
+    return x["task"] or {**x, "group": "", "steps": [], "plan": []}
+
+
 def tell(app, words, shot=None, seconds=60):
-    n = len(http("root", "GET", "/agent/tasks?limit=100"))
+    n = len(http("root", "GET", "/agent/messages?limit=100"))
     app.fill("Instruction", words)
     app.click("Send")
-    app.until(lambda: len(http("root", "GET", "/agent/tasks?limit=100")) > n, "stored instruction")
-    t = app.until(lambda: (x := http("root", "GET", "/agent/tasks")[0])["finished_at"] and x, "result", seconds)
+    app.until(lambda: len(http("root", "GET", "/agent/messages?limit=100")) > n, "stored message")
+    t = app.until(newest, "result", seconds)
     first = re.sub(r"\[\[.*", "", t["answer"].splitlines()[0])[:60]
     app.sees(first)
     time.sleep(0.5)
     # The end of the newest answer is not hidden behind the input.
-    assert app.d.execute_script("const a=[...document.querySelectorAll('ol[aria-label=Instructions]>li')].at(-1).getBoundingClientRect(), f=document.querySelector('form').getBoundingClientRect(); return a.bottom <= f.top + 1"), "answer hidden"
+    assert app.d.execute_script("const a=[...document.querySelectorAll('ol[aria-label=Conversation]>li')].at(-1).getBoundingClientRect(), f=document.querySelector('form').getBoundingClientRect(); return a.bottom <= f.top + 1"), "answer hidden"
     if shot:
         app.shot(shot)
-    note(f"API /agent/tasks: {re.sub(SECRET, '(password)', words)}", {k: t[k] for k in ("status", "kind", "group", "steps", "answer")})
+    note(f"API /agent/messages: {re.sub(SECRET, '(password)', words)}", {k: t[k] for k in ("status", "kind", "group", "steps", "answer")})
     return t
 
 

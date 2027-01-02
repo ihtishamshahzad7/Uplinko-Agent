@@ -59,7 +59,7 @@ else ok "$PRETTY_NAME"; fi
 [[ $(uname -m) == x86_64 ]] || warn "Only x86_64 was tested; found $(uname -m)"
 CPUS=$(nproc); RAM=$(awk '/MemTotal/{printf "%d", $2/1048576 + 0.5}' /proc/meminfo); DISK=$(df --output=avail -BG /opt | tail -n1 | tr -dc 0-9)
 echo "    $CPUS CPU cores, ${RAM} GB memory, ${DISK} GB free disk"
-if ((RAM < 12)); then warn "Less than 12 GB memory: qwen3:8b will not run well. Set OLLAMA_MODEL=qwen3:4b in $ENV_FILE."; fi
+if ((RAM < 8)); then warn "Less than 8 GB memory: only the small AI model fits, so planning will be weaker."; fi
 if [[ ! -d $APP_DIR ]] && ((DISK < 25)); then die "At least 25 GB of free disk space is needed."; fi
 
 [[ -f $ENV_FILE ]] && OLD=1 || OLD=0
@@ -119,14 +119,12 @@ if ((!OLD)); then
   if [[ -n $(docker volume ls -q --filter name='^uplinko-agent_db$') ]]; then
     die "A database from an earlier installation exists, but $ENV_FILE is missing. Put that file back (it is inside every backup), or delete the old data with: docker volume rm uplinko-agent_db"
   fi
-  ai_cpus=$((CPUS * 5 / 8)); ((ai_cpus >= 1)) || ai_cpus=1
-  ai_mem=$((RAM / 2)); ((ai_mem <= 14)) || ai_mem=14; ((ai_mem >= 4)) || ai_mem=4
   voice=$((CPUS * 3 / 8)); ((voice >= 1)) || voice=1
   secret() { openssl rand -hex 24; }
   umask 077
   sed -e "s/^DB_OWNER_PASSWORD=.*/DB_OWNER_PASSWORD=$(secret)/" -e "s/^DB_APP_PASSWORD=.*/DB_APP_PASSWORD=$(secret)/" \
       -e "s#^CREDENTIAL_KEY=.*#CREDENTIAL_KEY=$(openssl rand -base64 32 | tr '+/' '-_')#" \
-      -e "s/^AI_CPUS=.*/AI_CPUS=$ai_cpus/" -e "s/^AI_MEMORY=.*/AI_MEMORY=${ai_mem}g/" -e "s/^WHISPER_THREADS=.*/WHISPER_THREADS=$voice/" \
+      -e "s/^WHISPER_THREADS=.*/WHISPER_THREADS=$voice/" \
       -e '1,2d' "$APP_DIR/.env.example" > "$ENV_FILE"
   umask 022
   ok "New secrets generated in $ENV_FILE"
@@ -135,6 +133,7 @@ else
 fi
 set_setting HTTP_PORT "$HTTP_PORT"; set_setting HTTPS_PORT "$HTTPS_PORT"; set_setting BIND_ADDRESS "$BIND"
 set_setting SYSLOG_PORT "$SYSLOG_PORT"; set_setting SYSLOG_ENABLED "$([[ -n $SYSLOG_PORT ]] && echo true || echo false)"
+tune_ai
 [[ -f $BACKUP_KEY ]] || (umask 077; openssl rand -base64 48 > "$BACKUP_KEY")
 mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
 mkdir -p "$STATE_DIR/control" "$STATE_DIR/acme"
@@ -202,7 +201,12 @@ if [[ -n $DOMAIN ]]; then
 fi
 
 MODELS=ready
-if ((SKIP_MODELS)); then MODELS="not downloaded; run: sudo uplinko-agent models"
+if ((SKIP_MODELS && OLD && TUNED)); then
+  # This version uses other, faster models. They load in the background; until then the model that is installed answers.
+  systemctl reset-failed uplinko-models.service >/dev/null 2>&1 || true
+  if systemd-run --unit=uplinko-models --collect --setenv=HOME=/root bash "$APP_DIR/scripts/models.sh" >>"$LOG" 2>&1; then MODELS="the faster models are downloading in the background (about 5 GB); see: journalctl -u uplinko-models"
+  else MODELS="not downloaded; run: sudo uplinko-agent models"; fi
+elif ((SKIP_MODELS)); then MODELS="not downloaded; run: sudo uplinko-agent models"
 else
   say "Downloading AI and speech models (about 6 GB)"
   bash "$APP_DIR/scripts/models.sh" || { MODELS="download failed; run again: sudo uplinko-agent models"; warn "Models could not be downloaded. Everything else works."; }

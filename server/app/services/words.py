@@ -233,6 +233,13 @@ def category(text: str) -> tuple[str, str]:
     return ("personal" if PERSONAL.search(text) else "network"), c
 
 
+# A person about its place in an organization: "founder of Uplinko Tech"
+ROLE = re.compile(r"\b(?:(?:co-?)?founder|owner|ceo|cto|coo|director|manager|head|chief|president|partner|engineer|technician|admin(?:istrator)?|supervisor|consultant|malik|employee|intern|team\s*lead|lead)\b.{0,20}\b(?:of|at|in|for|from|with|ka|ki|ke)\b|\b(?:I|we)\s+(?:work|run|own|manage|founded|started|lead)\b|\b(?:my|our)\s+(?:company|organi[sz]ation|business|firm|team|job|role)\b", re.I)
+# Somebody says who is there. That is a greeting, and nothing to sort
+INTRODUCES = re.compile(r"^\W*(?:(?:it'?s|its|this\s+is)\s+(?:me|\w+\s+here)\b|main\s+\w+\s+(?:hoon|hun|bol)\b|\w+\s+here\b)[\w\s,.'-]{0,40}$", re.I)
+ORGANIZATION_Q = re.compile(r"\b(?:my|our|mer[ai]|hamar[ai])\s+(?:own\s+)?(?:organi[sz]ation|company|business|firm)\b", re.I)
+
+
 # ---------------------------------------------------------------- conversation
 _HI = r"(?:hi+|hello+|hey+|hola|yo|good\s+(?:morning|afternoon|evening|night|day)|salam|slam|aoa|a\.o\.a|as+ala+m\S*(?:[\s-]+(?:o\s+|u\s+)?a?l[ae]i?kum\S*)?|w?alaikum\S*(?:\s+\S*sala+m)?|adaab|namaste|سلام|السلام\s*علیکم|नमस्ते|हाय|हैलो)"
 _WHO = r"(?:[\s,]+(?:there|agent|uplinko|bro|bhai|dear|sir|friend|buddy|everyone|all|assistant|ji|jee))*"
@@ -245,7 +252,7 @@ _LEAD_HI = re.compile(rf"^\W*{_HI}(?:\s+(?:there|agent|uplinko))*[\s,!.]+(?=\S)"
 
 
 def talk(text: str) -> bool:
-    return len(text) < 150 and TALK.match(text) is not None
+    return len(text) < 150 and (TALK.match(text) or INTRODUCES.match(text)) is not None
 
 
 def without_greeting(text: str) -> str:

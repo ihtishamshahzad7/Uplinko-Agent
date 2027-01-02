@@ -1,6 +1,7 @@
 """MOCK devices and services. They speak the real wire format but are not real hardware or a real model."""
 import hashlib
 import json
+import re
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -114,10 +115,11 @@ class MockRouter:
 
 
 class MockOllama:
-    """Returns scripted chat messages in order and records what it was asked."""
+    """Returns scripted chat messages in order and records what it was asked. The short question "what is this message" has an answer of its own (route), and is recorded apart."""
+    route = "work"
 
     def __init__(self, *messages):
-        self.messages, self.requests = list(messages), []
+        self.messages, self.requests, self.sorted = list(messages), [], []
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -125,8 +127,16 @@ class MockOllama:
                 pass
 
             def do_POST(self):
-                outer.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-                body = json.dumps({"message": outer.messages.pop(0)}).encode()
+                q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if q.get("options", {}).get("num_predict") == 6:
+                    outer.sorted.append(q["messages"][-1]["content"])
+                    parts = [{"content": outer.route}]
+                else:
+                    outer.requests.append(q)
+                    m = outer.messages.pop(0)
+                    words = re.findall(r"\S+\s*|\s+", m.get("content") or "") if "tool_calls" not in m else []   # word by word, as Ollama does it
+                    parts = [{"content": w} for w in words] or [m]
+                body = "\n".join(json.dumps({"message": x, "done": n == len(parts) - 1}) for n, x in enumerate(parts)).encode()
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(body)

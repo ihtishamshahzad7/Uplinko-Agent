@@ -13,10 +13,11 @@ from .core.redact import setup_logging
 from .database.session import get_engine
 from .services.agent import Runner
 
-VERSION = "1.6.0"
+VERSION = "1.8.0"
 setup_logging()
 # Everything that waits for a model. In production a process of its own serves these paths, so that they cannot take threads from the rest.
 AI_PATHS = ("/api/assistant/ask", "/api/voice/transcribe", "/api/voice/extract", "/api/onboarding/propose")
+AI_STARTS = ("/api/agent/live/", "/api/agent/messages", "/api/agent/speed")
 
 _docs = get_settings().environment != "production"
 
@@ -49,7 +50,7 @@ async def headers(request: Request, call_next):
 async def only_own_paths(request: Request, call_next):
     role = get_settings().service_role
     path = request.url.path.rstrip("/")
-    if role != "all" and path != "/api/health" and (path in AI_PATHS) != (role == "ai"):
+    if role != "all" and path != "/api/health" and (path in AI_PATHS or path.startswith(AI_STARTS)) != (role == "ai"):
         return JSONResponse({"detail": "This path belongs to another process of the server"}, 421)
     return await call_next(request)
 

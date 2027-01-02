@@ -326,7 +326,7 @@ def lans(seg: str) -> list[tuple[str, str]]:
 
 # ---------------------------------------------------------------- what is asked for
 QUESTION = re.compile(r"\?\s*$|^\s*(?:(?:please|pls|hey|ok|and|agent|uplinko|can you|could you)[,\s]+)*(?:what|which|who|whom|whose|when|where|why|how|is|are|was|were|does|do|did|has|have|show|list|tell|give\s+me|display|find|search|explain|"
-                      r"summari[sz]e|summary|overview|describe|report|status|details?\s+of|kya|kia|kaun|kon|konsa|kaunsa|kitn\w+|kahan|kab|batao|bata|dikhao|dikha)\b|\b(?:batao|bata\s*do|dikhao|dikha\s*do|kya\s+hai|kia\s+hai|kahan\s+hai)\s*[.!]*$", re.I)
+                      r"summari[sz]e|summary|overview|describe|investigate|troubleshoot|diagnose|look\s+into|report|status|details?\s+of|kya|kia|kaun|kon|konsa|kaunsa|kitn\w+|kahan|kab|batao|bata|dikhao|dikha)\b|\b(?:batao|bata\s*do|dikhao|dikha\s*do|kya\s+hai|kia\s+hai|kahan\s+hai)\s*[.!]*$", re.I)
 _COLLECT = re.compile(r"\b(?:collect|gather|scan|discover|fetch|refresh|re-?read|poll|audit|inspect|organi[sz]e|read|check)\b", re.I)
 _OBJECTS = re.compile(r"\b(?:network|networks|devices?|routers?|switch(?:es)?|olts?|onus?|interfaces?|ports?|traffic|vlans?|ip|addresses|topology|connections?|links?|information|info|everything|all|data|statistics|status|sites?|mikrotiks?|core|details)\b", re.I)
 _REFUSE = re.compile(r"^\s*(?:(?:please|pls|now|ok|agent|uplinko|can you|could you)[,\s]+)*(?:reboot|restart|reset|shut\s*down|shutdown|power\s+off|disable|enable|configure|block|unblock|fail\s*over|switch\s+(?:over|to|the\s+traffic|traffic)|"

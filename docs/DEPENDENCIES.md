@@ -82,7 +82,8 @@ All crates are pinned in `client/desktop/src-tauri/Cargo.lock`.
 | nginx | 1.30.9-alpine | BSD-2-Clause |
 | postgres | 16.16-alpine | PostgreSQL |
 | ollama/ollama | 0.40.25 | MIT |
-| qwen3:8b | current Ollama tag | Apache-2.0 |
+| qwen3:1.7b | current Ollama tag | Apache-2.0 |
+| qwen3:4b-instruct | current Ollama tag | Apache-2.0 |
 | Systran/faster-whisper-small | current | MIT |
 
 ## Considered and not used

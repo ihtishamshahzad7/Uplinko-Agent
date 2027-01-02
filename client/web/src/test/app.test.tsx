@@ -24,7 +24,7 @@ beforeEach(() => {
     "/system/status": { ai: { running: true, installed: true, model: "m" }, voice: {} }, "/imports?": [],
     "/monitoring/overview": { devices: {}, paths: {}, tunnels: {}, records: {}, attention: [], alerts: {}, failover: {}, last_check: null },
     "/clients/1/transmission": { client: client(1, "Azam Fiber"), transmissions: [{ transmission: tx(), topology, draft: null }] },
-    "/transmissions/1/history": { periods: [], failovers: [] }, "/organizations": [], "/reminders?": [], "/incidents?": [], "/missing-information": [], "/reminder-notifications": [], "/conversations?": [], "/alerts/count": { groups: { "1": 2 }, monitor: { running: true } },
+    "/transmissions/1/history": { periods: [], failovers: [] }, "/organizations": [], "/reminders?": [], "/incidents?": [], "/missing-information": [], "/reminder-notifications": [], "/conversations?": [], "/agent/messages": new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 }) /* a server before 1.8.0 */, "/alerts/count": { groups: { "1": 2 }, monitor: { running: true } },
   };
   vi.stubGlobal("fetch", vi.fn(async (url: string, o: RequestInit = {}) => {
     const p = url.replace("/api", ""), method = o.method ?? "GET";
@@ -33,7 +33,7 @@ beforeEach(() => {
     if (p === "/auth/me") return signedIn ? send(user) : send({ detail: "Not signed in" }, 401);
     if (p === "/auth/login") { const b = JSON.parse(o.body as string); if (b.password !== "good") return send({ detail: "Wrong username or password" }, 401); signedIn = true; return send(user); }
     const key = Object.keys(routes).filter((k) => p.startsWith(k)).sort((a, b) => b.length - a.length)[0];
-    const r = routes[key];
+    const r = routes[`${method} ${p}`] ?? routes[key];
     return r instanceof Response ? r.clone() : r === undefined ? send({ detail: "missing mock " + p }, 500) : send(r);
   }));
 });
@@ -269,7 +269,7 @@ test("agent: a greeting is shown as conversation, not as a completed task; a mis
   routes["/agent/tasks"] = [task({ id: 9, instruction: "hi", kind: "chat", status: "answered", answer: "Good morning! What are we working on?", group: "Fiber Zone", steps: [{ text: "The AI model is answering", state: "done", detail: "" }], result: { sources: ["AI model qwen3:8b"], ai: [{ model: "qwen3:8b", seconds: 3.2 }] } })];
   routes["/system/status"] = { ai: { running: true, installed: false, model: "qwen3:8b" }, voice: {} }; open("/agent");
   const li = (await screen.findByText("Good morning! What are we working on?")).closest("li")!;
-  expect(li.textContent).not.toMatch(/Completed|step/); expect(li.textContent).toContain("AI model qwen3:8b (3 s)");
+  expect(li.textContent).not.toMatch(/Completed|step/); expect(li.textContent).toContain("AI model qwen3:8b · 3.2 s");
   expect(await screen.findByText(/The AI model qwen3:8b is not installed on the server/)).toBeTruthy();
 });
 
@@ -344,4 +344,37 @@ test("secrets: replaced, never shown", async () => {
   fireEvent.change(await screen.findByLabelText("New secret"), { target: { value: "n3w" } }); fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Replace", hidden: true }));
   await waitFor(() => expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/secrets/4", body: { name: "WG key", secret: "n3w" } }));
   user.permissions.pop();
+});
+
+test("agent: the words appear while the model writes them, then the finished answer takes their place", async () => {
+  const t = (x: object) => task({ id: 21, instruction: "how was your day?", kind: "chat", status: "running", answer: "", finished_at: null, steps: [], result: {}, ...x });
+  routes["/agent/tasks"] = [t({})]; routes["/agent/live/21"] = { done: false, n: 4, text: "Quiet so far, and", steps: [], kind: "chat" }; open("/agent");
+  expect(await screen.findByText("Quiet so far, and")).toBeTruthy();
+  const done = t({ status: "answered", answer: "Quiet so far, and yours?", finished_at: "2027-01-02T00:00:00Z", result: { sources: ["AI model qwen3:1.7b"], ai: [{ model: "qwen3:1.7b", seconds: 0.9 }], seconds: 1.3 } });
+  routes["/agent/tasks"] = [done]; routes["/agent/live/21"] = { done: true, task: done };
+  expect(await screen.findByText("Quiet so far, and yours?")).toBeTruthy(); expect(screen.getByText(/AI model qwen3:1.7b · 1.3 s/)).toBeTruthy();
+  expect(calls.some((c) => c.url.startsWith("/agent/live/21?after=4") || c.url === "/agent/live/21")).toBe(true);
+});
+
+const said = (x: object) => ({ id: 31, text: "hello", status: "answered", kind: "chat", answer: "Hello! How can I help?", result: {}, created_at: "2027-01-02T10:00:00Z", finished_at: "2027-01-02T10:00:01Z", task: null, ...x });
+test("conversation: three messages in a row stand there at once, in order, without a card and without waiting", async () => {
+  routes["/agent/messages"] = []; routes["/agent/tasks"] = []; open("/agent");
+  const box = await screen.findByLabelText("Instruction");
+  routes["POST /agent/messages"] = said({ status: "answering", answer: "", finished_at: null }); routes["/agent/messages/31/live"] = { done: false, n: 1, text: null };
+  for (const w of ["hello", "its me ehtisham", "founder of uplinko tech"]) { fireEvent.change(box, { target: { value: w } }); fireEvent.keyDown(box, { key: "Enter" }); expect((box as HTMLTextAreaElement).value).toBe(""); }
+  for (const w of ["hello", "its me ehtisham", "founder of uplinko tech"]) expect(screen.getAllByText(w).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/One moment|Pending|Running/)).toBeNull(); expect(document.querySelector("ol[aria-label=Conversation] .panel")).toBeNull();
+  await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.url === "/agent/messages").map((c) => (c.body as { text: string }).text)).toEqual(["hello", "its me ehtisham", "founder of uplinko tech"]));
+  expect(calls.some((c) => c.method === "POST" && c.url === "/agent/tasks")).toBe(false);
+});
+test("conversation: words appear as they are written, a fact is asked about, and only work has a card", async () => {
+  const job = said({ id: 30, text: "Create a group called KT", status: "task", kind: "task", answer: "", task: task({ id: 8, instruction: "Create a group called KT", answer: "Created group KT" }) });
+  routes["/agent/messages"] = [said({ status: "answering", answer: "", finished_at: null }), job]; routes["/agent/messages/31/live"] = { done: false, n: 3, text: "Understood, you founded" }; open("/agent");
+  expect(await screen.findByText("Understood, you founded")).toBeTruthy(); expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  const full = said({ kind: "keep", answer: "Understood, you founded Uplinko Tech.\nShall I remember that?", result: { choices: ["Yes, remember it", "No"], sources: ["AI model qwen3:1.7b"], ai: [{ model: "qwen3:1.7b", seconds: 1 }], queue: 0.9, seconds: 2.1 } });
+  routes["/agent/messages"] = [full, job]; routes["/agent/messages/31/live"] = { done: true, message: full };
+  expect(await screen.findByText(/Shall I remember that\?/, {}, { timeout: 3000 })).toBeTruthy(); expect(screen.getByText(/2.1 s, of these 0.9 s waiting/)).toBeTruthy();
+  expect(await screen.findByText("Created group KT", {}, { timeout: 3000 })).toBeTruthy(); expect(document.querySelectorAll("ol[aria-label=Conversation] .panel").length).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "Yes, remember it" }));
+  await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/agent/messages" && (c.body as { text: string }).text === "Yes, remember it")).toBe(true));
 });

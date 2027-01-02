@@ -1,6 +1,6 @@
 [project]
 name = "uplinko-agent"
-version = "1.6.0"
+version = "1.8.0"
 description = "Uplinko Agent - self-hosted network intelligence agent. Designed by DadaDevourer."
 requires-python = ">=3.12"
 # Direct dependencies only. The exact, tested set (with transitive packages) is in requirements.txt.
@@ -24,6 +24,6 @@ ignore = ["B008", "S101", "S603", "S607", "UP042"]
 "tests/*" = ["S", "E501"]
 "app/core/redact.py" = ["E501"]
 "app/api/agent.py" = ["E501"]
-"app/services/{intake,answers,agent,links,words,assistant,meaning,diagnose}.py" = ["E501"]
-"app/ai_engine/{ollama,planner,benchmark,agent,tools}.py" = ["E501"]
+"app/services/{chat,intake,answers,agent,links,words,assistant,meaning,diagnose}.py" = ["E501"]
+"app/ai_engine/{ollama,planner,benchmark,agent,tools,acceptance}.py" = ["E501"]
 "migrations/*" = ["S608", "E501"]

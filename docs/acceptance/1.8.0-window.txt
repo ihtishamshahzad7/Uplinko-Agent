@@ -1,0 +1,47 @@
+> Hi
+  in the window: first words after 3.1 s, complete after 4.6 s, 15 stages seen
+  Hi! Let me know if there's anything I can assist you with.
+> I am fine, how about you?
+  in the window: first words after 1.3 s, complete after 2.2 s, 12 stages seen
+  Hi! I'm here for you. How can I assist you today?
+> Explain what a VLAN is in simple words
+  in the window: first words after 1.1 s, complete after 4.6 s, 40 stages seen
+  A VLAN is like a group of computers that can work together on the same network, just like how different rooms in a house are separate. It helps keep the network organized and secure by isolating different parts of the network.
+> How are you?
+  in the window: first words after 1.4 s, complete after 2.3 s, 11 stages seen
+  Hello! I'm here for you. How are you today?
+> What do you know about my organization?
+  in the window: first words after 0.2 s, complete after 0.2 s, 1 stages seen
+  What you told me:
+- I am founder of uplinko tech (said in this conversation, not saved yet; to keep it, say: Remember that I am founder of uplinko tech)
+
+No device is stored in Core Network yet.
+  measured by the server: 'hello' waited 0.0 s, model 2.69 s, first words 1.1 s, complete 2.72 s
+  measured by the server: 'its me ehtisham' waited 2.23 s, model 1.86 s, first words 2.78 s, complete 4.11 s
+  measured by the server: 'founder of uplinko tech' waited 3.32 s, model 0 s, first words 3.33 s, complete 3.33 s
+  measured by the server: 'How are you?' waited 0.0 s, model 2.1 s, first words 1.2 s, complete 2.13 s
+  measured by the server: 'What do you know about my organization?' waited 0.0 s, model 0 s, first words 0.05 s, complete 0.05 s
+> hello again
+  beside task 1 (running): waited 0.0 s, model 2.31 s, first words 1.42 s, complete 2.36 s
+  Hello again! I'm here for you. How are you today?
+> How are you?
+  beside task 1 (running): waited 0.0 s, model 1.96 s, first words 0.92 s, complete 2.0 s
+  Hello! I'm here for you. How are you today?
+> What do you know about my organization?
+  beside task 1 (running): waited 0.0 s, model 0 s, first words 0.05 s, complete 0.05 s
+  What you told me:
+- I am founder of uplinko tech (said in this conversation, not saved yet; to keep it, say: Remember that I am founder of uplinko tech)
+
+Your network Core Network: 1 device, 0 sites
+  3 of 3 answers came while the collection was still running; 6.3 s for all three
+> Create a group called KT
+  in the window: first words after 0.4 s, complete after 0.4 s, 1 stages seen
+  Created group KT
+- Name: KT
+- Network: Core Network
+> What do you know about my network?
+  in the window: first words after 0.3 s, complete after 0.3 s, 1 stages seen
+  Core Network: 1 devices (1 router)
+- Status: 1 UNKNOWN; open alerts: 0
+- Interfaces: 0, addresses: 0, VLANs: 0, LANs: 0, connections: 0
+- Never read: Silent-R1

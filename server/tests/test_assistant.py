@@ -82,10 +82,10 @@ def test_b_preference_is_personal_kept_and_used(login, world, model):
         assert "clear explanations and practical results" in answer and ("I like tables" in answer) == ("reports" not in q)   # asked about reports, only that is answered
         assert "clear explanations" not in tell(root, q, world["a"])["answer"]                     # G: not even an administrator
     assert "clear explanations" not in json.dumps(root.get(f"/api/notes?group_id={world['a']}").json())
-    m = model({"content": "OSPF is a routing protocol."}["content"])
+    m = model("NOT FOUND", "OSPF is a routing protocol.")
     tell(a, "How does OSPF choose a path?", world["a"])
-    assert "clear explanations and practical results" in m.requests[0]["messages"][0]["content"]
-    m = model("BGP is a routing protocol.")
+    assert all("clear explanations and practical results" in r["messages"][-1]["content"] and "clear explanations" not in r["messages"][0]["content"] for r in m.requests) and len(m.requests) == 2
+    m = model("NOT FOUND", "BGP is a routing protocol.")
     tell(root, "How does BGP choose a path?", world["a"])
     assert "clear explanations" not in json.dumps(m.requests)
 

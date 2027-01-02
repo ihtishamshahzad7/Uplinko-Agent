@@ -1,0 +1,197 @@
+Uplinko Agent 1.7.0, 2027-01-01 20:46 UTC
+Server: 2 processors (Intel(R) Xeon(R) Processor @ 2.30GHz), 7 GB memory, 3 GB free,swap in use: 0 GB
+The AI models were ready after 0.7 s
+conversation and sorting: qwen3:0.6b, options {"num_ctx": 8192, "num_thread": 2}
+planning and questions: qwen3:0.6b, options {"num_ctx": 8192, "num_thread": 2}
+loaded: qwen3:0.6b, 1.0 GB in memory, Q4_K_M, context 8192, stays until 2319
+
+1. Greeting
+  > Hi
+  PASS   first words 0.5 s, complete 1.0 s   within the target of 2 s for the first words
+  Hi! How can I assist you today?
+  Checked: task 80: answered, kind chat, steps planned 0, records created 0
+  Model: model qwen3:0.6b, for text, seconds 0.93, first 0.54, tokens_in 294, cached 213, tokens_out 10, rate 25.6
+
+2. Conversation without planning
+  > I am fine, how about you?
+  PASS   first words 0.8 s, complete 1.6 s   within the target of 5 s
+  Hi! I'm here to help. How can I assist you today?
+  Checked: task 81: answered, kind chat, steps planned 0, records created 0
+  Model: model qwen3:0.6b, for sort, seconds 0.28, first 0.23, tokens_in 605, cached 588, tokens_out 2, rate 41.6
+  Model: model qwen3:0.6b, for text, seconds 1.23, first 0.56, tokens_in 359, cached 215, tokens_out 16, rate 24.0
+
+3. Knowledge about the network
+  > What do you know about my network?
+  PASS   first words 0.2 s, complete 0.2 s   within the target of 3 s
+  AI test e69afc: 3 devices (2 router, 1 switch)
+  - Status: 3 UNKNOWN; open alerts: 0
+  - Interfaces: 0, addresses: 0, VLANs: 0, LANs: 0, connections: 1
+  - Never read: Core-R1, Core-R2, SW-1
+  Checked: the answer contains 3 devices, 2 router from the database; model requests 0
+
+4. Simple operation
+  > Create a group called KT
+  PASS   first words 0.1 s, complete 0.1 s   within the target of 5 s
+  Created group KT
+  - Name: KT
+  - Network: AI test e69afc
+  Checked: table device_groups: 1 row named KT, id 8
+
+5. Question with context
+  > Find the backup path for Core-R1
+  PASS   first words 0.0 s, complete 0.0 s   within the target of 3 s
+  Recorded backup of Core-R1: Core-R2, never checked.
+  Checked: the answer contains Core-R2 from the database; model requests 0
+
+6. Work in the background
+  > Collect my network information
+  PASS   first words 0.1 s, complete 0.1 s   within the target of 15 s
+  AI test e69afc: 0 of 3 devices were read now.
+  Not read:
+  - Core-R1: no management address is stored
+  - Core-R2: no management address is stored
+  - SW-1: no management address is stored
+  Connections:
+  - SW-1 24 ↔ Core-R1 ether2 (you told me [[2027-01-01T20:46:28+00:00]], not confirmed by a device)
+  Still missing:
+  - Core-R1: management address; access method and login; interfaces, addresses and traffic (never read)
+  - Core-R2: management address; access method and login; interfaces, addresses and traffic (never read)
+  - SW-1: management address; access method and login; interfaces, addresses and traffic (never read)
+  Checked: 4 steps shown while it ran; 3 devices; no address is stored for them, so none was contacted
+
+   Free words, planned by the strong model
+  > please arrange a place for our Multan people, name it Multan Team
+  PASS   first words 4.2 s, complete 4.2 s   within the target of 15 s
+  Created organization Multan Team
+  Checked: planned: create_organization; groups now: KT
+  Model: model qwen3:0.6b, for sort, seconds 0.35, first 0.3, tokens_in 612, cached 588, tokens_out 2, rate 40.9
+  Model: model qwen3:0.6b, for plan, seconds 3.81, first 1.65, tokens_in 1013, cached 811, tokens_out 37, rate 17.2
+
+   General knowledge
+  > Explain what a VLAN is in simple words
+  PASS   first words 1.0 s, complete 2.5 s   within the target of 5 s for the first words
+  A VLAN is a way to divide a network into multiple subnetworks so that each part of the network can operate independently. It helps in managing traffic and security.
+  Checked: kind chat, no record used
+  Model: model qwen3:0.6b, for sort, seconds 0.3, first 0.25, tokens_in 606, cached 588, tokens_out 2, rate 45.5
+  Model: model qwen3:0.6b, for text, seconds 2.09, first 0.67, tokens_in 396, cached 213, tokens_out 34, rate 23.8
+
+Result: 8 of 8 correct, 8 of 8 within the time target, 24 tokens per second (middle value).
+
+AI service under load: processor 0.07%, memory 1.372GiB / 5GiB
+
+7. Restarting the AI service
+The AI models were ready after 13.1 s from the restart
+conversation and sorting: qwen3:0.6b, options {"num_ctx": 8192, "num_thread": 2}
+planning and questions: qwen3:0.6b, options {"num_ctx": 8192, "num_thread": 2}
+loaded: qwen3:0.6b, 1.0 GB in memory, Q4_K_M, context 8192, stays until 2319
+
+1. Greeting (after a restart of the AI service)
+  > Hi
+  PASS   first words 0.4 s, complete 0.9 s   within the target of 2 s for the first words
+  Hello, Test Person! How can I assist you today?
+  Checked: task 89: answered, kind chat, steps planned 0, records created 0
+  Model: model qwen3:0.6b, for text, seconds 0.88, first 0.35, tokens_in 297, cached 213, tokens_out 13, rate 24.7
+
+2. Conversation without planning (after a restart of the AI service)
+  > I am fine, how about you?
+  PASS   first words 0.9 s, complete 1.4 s   within the target of 5 s
+  Hello! How can I assist you today?
+  Checked: task 90: answered, kind chat, steps planned 0, records created 0
+  Model: model qwen3:0.6b, for sort, seconds 0.28, first 0.24, tokens_in 605, cached 588, tokens_out 2, rate 39.8
+  Model: model qwen3:0.6b, for text, seconds 1.05, first 0.64, tokens_in 365, cached 213, tokens_out 10, rate 24.6
+
+3. Knowledge about the network (after a restart of the AI service)
+  > What do you know about my network?
+  PASS   first words 0.0 s, complete 0.0 s   within the target of 3 s
+  AI test 35e853: 3 devices (2 router, 1 switch)
+  - Status: 3 UNKNOWN; open alerts: 0
+  - Interfaces: 0, addresses: 0, VLANs: 0, LANs: 0, connections: 1
+  - Never read: Core-R1, Core-R2, SW-1
+  Checked: the answer contains 3 devices, 2 router from the database; model requests 0
+
+4. Simple operation (after a restart of the AI service)
+  > Create a group called KT
+  PASS   first words 0.0 s, complete 0.0 s   within the target of 5 s
+  Created group KT
+  - Name: KT
+  - Network: AI test 35e853
+  Checked: table device_groups: 1 row named KT, id 9
+
+5. Question with context (after a restart of the AI service)
+  > Find the backup path for Core-R1
+  PASS   first words 0.0 s, complete 0.0 s   within the target of 3 s
+  Recorded backup of Core-R1: Core-R2, never checked.
+  Checked: the answer contains Core-R2 from the database; model requests 0
+
+6. Work in the background (after a restart of the AI service)
+  > Collect my network information
+  PASS   first words 0.1 s, complete 0.1 s   within the target of 15 s
+  AI test 35e853: 0 of 3 devices were read now.
+  Not read:
+  - Core-R1: no management address is stored
+  - Core-R2: no management address is stored
+  - SW-1: no management address is stored
+  Connections:
+  - SW-1 24 ↔ Core-R1 ether2 (you told me [[2027-01-01T20:46:53+00:00]], not confirmed by a device)
+  Still missing:
+  - Core-R1: management address; access method and login; interfaces, addresses and traffic (never read)
+  - Core-R2: management address; access method and login; interfaces, addresses and traffic (never read)
+  - SW-1: management address; access method and login; interfaces, addresses and traffic (never read)
+  Checked: 4 steps shown while it ran; 3 devices; no address is stored for them, so none was contacted
+
+   Free words, planned by the strong model (after a restart of the AI service)
+  > please arrange a place for our Multan people, name it Multan Team
+  PASS   first words 4.3 s, complete 4.3 s   within the target of 15 s
+  Created organization Multan Team
+  Checked: planned: create_organization; groups now: KT
+  Model: model qwen3:0.6b, for sort, seconds 0.35, first 0.3, tokens_in 612, cached 588, tokens_out 2, rate 43.0
+  Model: model qwen3:0.6b, for plan, seconds 3.87, first 1.08, tokens_in 1019, cached 811, tokens_out 37, rate 13.3
+
+   General knowledge (after a restart of the AI service)
+  > Explain what a VLAN is in simple words
+  PASS   first words 1.0 s, complete 2.6 s   within the target of 5 s for the first words
+  A VLAN is a way to divide a network into multiple subnets so that each part of the network can work independently. It helps in managing network traffic more efficiently.
+  Checked: kind chat, no record used
+  Model: model qwen3:0.6b, for sort, seconds 0.31, first 0.26, tokens_in 606, cached 588, tokens_out 2, rate 42.9
+  Model: model qwen3:0.6b, for text, seconds 2.23, first 0.68, tokens_in 402, cached 215, tokens_out 34, rate 22.0
+
+8. Several people at the same time
+  person 1: first words   2.8 s, complete   2.8 s, completed please arrange a corner for the night people and call it Nig
+  person 2: first words   6.4 s, complete   8.0 s, answered  Hi
+  person 3: first words   0.1 s, complete   0.1 s, answered  What do you know about my network?
+  person 2: first words   2.8 s, complete   5.5 s, answered  I had a long day at the office
+  person 3: first words   1.1 s, complete   3.9 s, answered  how are you?
+  5 requests in 8.0 s, middle value 3.9 s, all answered: True
+
+Result: 8 of 8 correct, 8 of 8 within the time target, 23 tokens per second (middle value).
+
+Log of the AI process:
+2027-01-01 20:46:29,381 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 0.28, 'first': 0.23, 'tokens_in': 605, 'cached': 588, 'tokens_out': 2, 'rate': 41.6}
+2027-01-01 20:46:30,634 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'text', 'seconds': 1.23, 'first': 0.56, 'tokens_in': 359, 'cached': 215, 'tokens_out': 16, 'rate': 24.0}
+2027-01-01 20:46:31,406 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 0.35, 'first': 0.3, 'tokens_in': 612, 'cached': 588, 'tokens_out': 2, 'rate': 40.9}
+2027-01-01 20:46:35,231 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'plan', 'seconds': 3.81, 'first': 1.65, 'tokens_in': 1013, 'cached': 811, 'tokens_out': 37, 'rate': 17.2}
+2027-01-01 20:46:35,594 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 0.3, 'first': 0.25, 'tokens_in': 606, 'cached': 588, 'tokens_out': 2, 'rate': 45.5}
+2027-01-01 20:46:37,713 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'text', 'seconds': 2.09, 'first': 0.67, 'tokens_in': 396, 'cached': 213, 'tokens_out': 34, 'rate': 23.8}
+2027-01-01 20:46:46,642 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 3.11, 'first': 3.06, 'tokens_in': 598, 'cached': 0, 'tokens_out': 2, 'rate': 44.9, 'load': 1.0}
+2027-01-01 20:46:47,422 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'warm-up', 'seconds': 0.78, 'first': 0.78, 'tokens_in': 225, 'cached': 3, 'tokens_out': 1, 'rate': 1000000.0}
+2027-01-01 20:46:50,434 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'warm-up', 'seconds': 3.0, 'first': 3.0, 'tokens_in': 821, 'cached': 4, 'tokens_out': 1, 'rate': 1000000.0}
+2027-01-01 20:46:50,961 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'warm-up', 'seconds': 0.53, 'first': 0.52, 'tokens_in': 141, 'cached': 4, 'tokens_out': 1, 'rate': 1000000.0}
+2027-01-01 20:46:53,524 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'warm-up', 'seconds': 2.56, 'first': 2.56, 'tokens_in': 693, 'cached': 4, 'tokens_out': 1, 'rate': 1000000.0}
+2027-01-01 20:46:53,578 INFO uplinko.agent AI models ready after 10.0 s: qwen3:0.6b
+2027-01-01 20:46:54,768 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'text', 'seconds': 0.88, 'first': 0.35, 'tokens_in': 297, 'cached': 213, 'tokens_out': 13, 'rate': 24.7}
+2027-01-01 20:46:55,108 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 0.28, 'first': 0.24, 'tokens_in': 605, 'cached': 588, 'tokens_out': 2, 'rate': 39.8}
+2027-01-01 20:46:56,175 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'text', 'seconds': 1.05, 'first': 0.64, 'tokens_in': 365, 'cached': 213, 'tokens_out': 10, 'rate': 24.6}
+2027-01-01 20:46:56,755 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 0.35, 'first': 0.3, 'tokens_in': 612, 'cached': 588, 'tokens_out': 2, 'rate': 43.0}
+2027-01-01 20:47:00,637 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'plan', 'seconds': 3.87, 'first': 1.08, 'tokens_in': 1019, 'cached': 811, 'tokens_out': 37, 'rate': 13.3}
+2027-01-01 20:47:00,990 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 0.31, 'first': 0.26, 'tokens_in': 606, 'cached': 588, 'tokens_out': 2, 'rate': 42.9}
+2027-01-01 20:47:03,240 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'text', 'seconds': 2.23, 'first': 0.68, 'tokens_in': 402, 'cached': 215, 'tokens_out': 34, 'rate': 22.0}
+2027-01-01 20:47:03,770 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 0.38, 'first': 0.33, 'tokens_in': 610, 'cached': 588, 'tokens_out': 2, 'rate': 40.0}
+2027-01-01 20:47:06,017 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'plan', 'seconds': 2.24, 'first': 0.98, 'tokens_in': 994, 'cached': 830, 'tokens_out': 21, 'rate': 16.7}
+2027-01-01 20:47:06,345 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'sort', 'seconds': 2.57, 'first': 2.52, 'tokens_in': 605, 'cached': 588, 'tokens_out': 2, 'rate': 38.7}
+2027-01-01 20:47:07,125 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'text', 'seconds': 0.78, 'first': 0.39, 'tokens_in': 300, 'cached': 213, 'tokens_out': 10, 'rate': 25.6}
+2027-01-01 20:47:08,780 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'text', 'seconds': 1.65, 'first': 0.18, 'tokens_in': 304, 'cached': 287, 'tokens_out': 35, 'rate': 23.7}
+2027-01-01 20:47:11,299 INFO uplinko.ai AI request: {'model': 'qwen3:0.6b', 'for': 'text', 'seconds': 2.26, 'first': 0.75, 'tokens_in': 349, 'cached': 213, 'tokens_out': 31, 'rate': 20.6}
+
+RESULT: all tests passed
+Saved in /var/lib/uplinko-agent/test-ai.txt
+exit 0

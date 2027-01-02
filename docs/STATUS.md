@@ -1,4 +1,38 @@
-# Status of server 1.6.0 with Windows program 1.3.0
+# Status of server 1.8.0 with Windows program 1.5.0
+
+## Conversation apart from work (1.8.0)
+
+Measured on a complete installation that was upgraded from 1.6.0 (Docker, PostgreSQL, nginx, the real AI process, real Ollama, two separate real Qwen3 0.6B models, **2 processor cores**): [full output with the log](acceptance/1.8.0-test-ai.txt).
+
+| Message | First words, alone | First words, while the other model plans for the same person | Waited in a line | Task created |
+|---|---:|---:|---:|---|
+| Hello. | 0.7 s | 1.2 s | 0.0 s | no |
+| It's me, Ehtisham. | 0.9 s | 1.6 s | 0.0 s | no |
+| Founder of Uplinko Tech. | 0.0 s | 0.1 s | 0.0 s | no |
+| How are you? | 1.1 s | 1.9 s | 0.0 s | no |
+| What do you know about my organization? | 0.1 s | 0.1 s | 0.0 s | no |
+
+In the window of the program: [three messages sent without waiting](acceptance/1.8.0-three-messages.png), [beside a collection](acceptance/1.8.0-beside-work.png), [times](acceptance/1.8.0-window.txt). The device of that collection is SIMULATED: it accepts the connection and says nothing.
+
+**Not tested:** the models qwen3:1.7b and qwen3:4b-instruct, your server, and real network devices. `sudo uplinko-agent test-ai` runs all of these messages on your server.
+
+## Speed (1.7.0)
+
+**Before and after**, same machine (2 processor cores), same real Ollama 0.40.25 and same real model (Qwen3 0.6B), so the difference is the program alone:
+
+| Message | 1.6.0 | 1.7.0 |
+|---|---:|---:|
+| Hi (first message) | 4.3 s | 0.9 s |
+| I am fine, how about you? | 33.9 s | 1.6 s |
+| I had a really long day at the office | 11.0 s | 1.7 s |
+| please arrange a place for our Multan people, name it Multan Team | 12.0 s | 6.1 s |
+| What is the difference between OSPF and BGP? | 63.6 s | 5.8 s |
+
+The eight required tests ran on a complete installation (Docker, PostgreSQL, the real AI process, real Ollama): 8 of 8 correct and within the targets, before and after a restart of the AI service, [full output with tokens, times and logs](acceptance/1.7.0-test-ai.txt). In the window of the program: [times](acceptance/1.7.0-window.txt), [picture while it writes](acceptance/1.7.0-writing.png).
+
+Memory: with less memory than the model needs, the same model wrote 3.5 instead of 26 tokens per second and loaded in 7.7 instead of 1 second.
+
+**Not tested: qwen3:1.7b and qwen3:4b-instruct themselves, and your server.** Their files cannot be loaded at the place where this was built; the 0.6B model is the largest that could be had, and it is too weak for planning (10 to 13 of 40 plans right). They were chosen by their size, not by a measurement. Your server measures them: `sudo uplinko-agent test-ai`, and `sudo uplinko-agent benchmark --choose`, which takes others if they are better there, for example `--add llama3.2:3b,gemma3:4b`. DeepSeek-R1 in small sizes thinks before every answer and is therefore slow in conversation; the benchmark reports that.
 
 ## Sign-in and secrets (1.6.0)
 
@@ -88,8 +122,8 @@ In the real Windows program (built for Linux) against the real server with TLS a
 Upgrade from 1.4.0, keeps all data (migration `0007` adds two tables and some columns):
 
 ```bash
-cd ~ && git clone --branch v1.6.0 https://github.com/ihtishamshahzad7/Uplinko-Agent uplinko-1.6.0
-cd uplinko-1.6.0 && sudo bash scripts/upgrade.sh --skip-models
+cd ~ && git clone --branch v1.8.0 https://github.com/ihtishamshahzad7/Uplinko-Agent uplinko-1.8.0
+cd uplinko-1.8.0 && sudo bash scripts/upgrade.sh
 sudo uplinko-agent models        # AI, search and speech models, about 7 GB, only what is missing
 ```
 
@@ -110,7 +144,7 @@ The Windows program: open an older installer after uninstalling the newer one. T
 ```bash
 sudo uplinko-agent benchmark                                  # as the program uses them
 sudo docker exec uplinko-agent-ollama-1 ollama pull qwen3:14b
-sudo uplinko-agent benchmark --models qwen3:8b,qwen3:14b      # compare
+sudo uplinko-agent benchmark --choose      # compare, and use the best
 sudo uplinko-agent test-voice recording.m4a                   # your own voice
 ```
 

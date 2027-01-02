@@ -41,7 +41,7 @@ server {
     proxy_send_timeout 120s;
 
     location = /api/auth/login { limit_req zone=login burst=10 nodelay; limit_req_status 429; proxy_pass $api; }
-    location ~ ^/api/(assistant/ask|voice/transcribe|voice/extract|onboarding/propose)$ {
+    location ~ ^/api/(assistant/ask|voice/transcribe|voice/extract|onboarding/propose|agent/live/[0-9]+|agent/speed|agent/messages(/[0-9]+/(live|cancel))?)$ {
         limit_req zone=api burst=80 nodelay; limit_req_status 429;
         error_page 502 504 = @ai_down;
         proxy_connect_timeout 5s;

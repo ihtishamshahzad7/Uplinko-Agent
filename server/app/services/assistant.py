@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..ai_engine.planner import Step, own_words, unfounded
-from ..models import AgentTask, DeviceGroup, Embedding, Group, Location, NetworkDevice, Note, Organization, Reminder, now
+from ..models import AgentMessage, AgentTask, DeviceGroup, Embedding, Group, Location, NetworkDevice, Note, Organization, Reminder, now
 from ..transmission.drafts import norm
 from . import intake, words
 from .answers import at, count, what
@@ -27,16 +27,29 @@ IT = re.compile(r"^(?:it|them|this|that|this\s+one|that\s+one|(?:the|this|that)\
 class Memory:
     """What was said just before: the open question, and the records that the last instructions were about."""
     pending: dict = field(default_factory=dict)
-    recent: list[AgentTask] = field(default_factory=list)
+    recent: list[AgentTask | AgentMessage] = field(default_factory=list)
 
     def last(self, kind: str) -> list[int]:
         """Ids of records of this kind from recent instructions, the newest instruction first."""
         return [s["id"] for t in self.recent for s in reversed((t.result or {}).get("saved") or []) if s["kind"] == kind and s.get("id")]
 
 
-def recall(db: Session, task_id: int, owner: int, gid: int | None) -> Memory:
-    rows = list(db.scalars(select(AgentTask).where(or_(AgentTask.group_id == gid, AgentTask.group_id.is_(None)), AgentTask.owner_id == owner, AgentTask.id < task_id, AgentTask.finished_at > now() - timedelta(hours=12)).order_by(AgentTask.id.desc()).limit(8)))
-    return Memory(rows[0].pending or {} if rows else {}, rows)
+def recall(db: Session, owner: int, gid: int | None, before: datetime) -> Memory:
+    """The last exchanges before this moment, from the conversation and from the tasks, the newest first."""
+    def of(m):
+        return select(m).where(or_(m.group_id == gid, m.group_id.is_(None)), m.owner_id == owner, m.created_at < before, m.finished_at > now() - timedelta(hours=12)).order_by(m.created_at.desc()).limit(8)
+    rows = sorted([*db.scalars(of(AgentTask)), *db.scalars(of(AgentMessage).where(AgentMessage.task_id.is_(None)))], key=lambda x: x.created_at, reverse=True)[:8]
+    pending = rows[0].pending or {} if rows else {}
+    if not pending:
+        # A word of small talk does not end a question about work. A yes or no counts only for what was said directly before: otherwise
+        # "yes" to a friendly question could confirm a deletion.
+        for x in rows[1:4]:
+            if rows[rows.index(x) - 1].kind != "chat":
+                break
+            if x.pending:
+                pending = x.pending if x.pending.get("type") not in ("confirm", "note") else {}
+                break
+    return Memory(pending, rows)
 
 
 def zone(name: str) -> ZoneInfo:
@@ -91,7 +104,7 @@ def _step(seg: str, local: datetime, known: list[str]) -> Step | None:
             kind = "note"
         return Step(tool="delete", name=target, category=kind)
     note = memory.wanted(seg)
-    fact = note if note is not None else seg if words.PREFERENCE.search(seg) and not intake.QUESTION.search(seg) and not words.REQUEST.search(seg) else None
+    fact = note if note is not None else seg if words.PREFERENCE.search(seg) and not re.search(r"\bneed\s+(?:an?|some|new|to|another)\b", seg, re.I) and not intake.QUESTION.search(seg) and not words.REQUEST.search(seg) else None
     if fact and words.PREFERENCE.search(fact) and not intake.IP.search(fact) and not re.match(r"(?:for|with)\s+(?:everyone|everybody|all|the\s+team|my\s+team|the\s+network)\b", fact, re.I):
         return Step(tool="remember", text=re.sub(r"^that\s+", "", fact, flags=re.I), category="preference", scope="personal")
     return None
@@ -143,7 +156,7 @@ def ask(job, question: str, pending: dict, choices: list[str] | None = None) -> 
 # ---------------------------------------------------------------- carrying out
 def run(job, steps: list[Step], by: str = "rules", said: str = "") -> None:
     """Each step is committed and read back before it is reported."""
-    known = context(job.db, job.g) if by == "model" else ""
+    known = context(job.db, job.g, said) if by == "model" else ""
     for s in steps:
         entry = job.plan_step(s, by)
         if by == "model" and (bad := unfounded(s, said, known)):
@@ -169,11 +182,24 @@ def describe(s: Step) -> str:
     return parts.get(s.tool, s.tool.replace("_", " ") + (f" {s.name}" if s.name else "")) + (f" ({', '.join(extra)})" if extra else "")
 
 
-def context(db: Session, g: Group) -> str:
-    def names(m) -> str:
-        return ", ".join(db.scalars(select(m.name).where(m.group_id == g.id).order_by(m.id.desc()).limit(150))) or "none"
-    groups = ", ".join(f"{x.name}{' (' + x.code + ')' if x.code else ''}" for x in db.scalars(select(DeviceGroup).where(DeviceGroup.group_id == g.id).order_by(DeviceGroup.id.desc()).limit(80))) or "none"
-    return f"Network: {g.name}\nGroups: {groups}\nSites: {names(Location)}\nOrganizations: {names(Organization)}\nDevices: {names(NetworkDevice)}"
+def context(db: Session, g: Group, said: str | None = None) -> str:
+    """The names that exist. With said (the message and what was said before it): all that it may mean, and the newest few. A model reads five hundred names in half a minute, and mixes them up."""
+    parts = {w.lower() for w in re.findall(r"[^\W_]{2,}", said or "")}
+
+    def fits(name: str) -> bool:
+        mine = [w.lower() for w in re.findall(r"[^\W_]{2,}", name)]
+        return any(w in parts or len(w) > 3 and any(len(p) > 3 and (w.startswith(p[:5]) or p.startswith(w[:5])) for p in parts) for w in mine)
+
+    def names(rows: list[tuple[str, str]]) -> str:
+        if said is not None:
+            hit = [r for r in rows if fits(r[0]) or fits(r[1])][:30]
+            rows = [*hit, *(r for r in rows if r not in hit)][:max(len(hit), 12)]
+        return ", ".join(f"{n} ({c})" if c else n for n, c in rows) or "none"
+
+    def of(m) -> list[tuple[str, str]]:
+        return [(n, "") for n in db.scalars(select(m.name).where(m.group_id == g.id).order_by(m.id.desc()).limit(5000 if said is not None else 150))]
+    groups = [(x.name, x.code) for x in db.scalars(select(DeviceGroup).where(DeviceGroup.group_id == g.id).order_by(DeviceGroup.id.desc()).limit(500))]
+    return f"Network: {g.name}\nGroups: {names(groups)}\nSites: {names(of(Location))}\nOrganizations: {names(of(Organization))}\nDevices: {names(of(NetworkDevice))}"
 
 
 def find(db: Session, gid: int, model, name: str) -> Any:
@@ -476,26 +502,59 @@ def personal(db: Session, owner: int) -> list[Note]:
     return [n for n in rows if n.scope == "personal" or words.PREFERENCE.search(n.body)]
 
 
+def unsaved(db: Session, owner: int) -> list[str]:
+    """What the person told in this conversation without an answer to the question whether it shall be kept. Nothing useful is lost silently."""
+    rows = db.scalars(select(AgentMessage).where(AgentMessage.owner_id == owner, AgentMessage.kind == "keep", AgentMessage.finished_at > now() - timedelta(hours=12)).order_by(AgentMessage.id.desc()).limit(8))
+    kept = {norm(b) for b in db.scalars(select(Note.body).where(Note.owner_id == owner).order_by(Note.id.desc()).limit(200))}
+    return list(dict.fromkeys(b for x in rows if (b := (x.pending or {}).get("text")) and norm(b) not in kept))
+
+
+def organization(db: Session, g: Group | None, user) -> str:
+    """Everything that is known about the organization of this person: what it told, what is stored. Nothing is guessed."""
+    told = [f"- {n.body} ({at(n.created_at)})" for n in db.scalars(select(Note).where(Note.owner_id == user.id, Note.scope.in_(("personal", "organization"))).order_by(Note.id.desc()).limit(200)) if n.scope == "organization" or words.ROLE.search(n.body)][:10]
+    new = [f"- {x} (said in this conversation, not saved yet; to keep it, say: Remember that {x[0].lower() + x[1:] if not x.startswith('I ') else x})" for x in unsaved(db, user.id)]
+    out = ["What you told me:\n" + "\n".join([*new, *told])] if new or told else []
+    if user.tenant:
+        out.append(f"Your account belongs to {user.tenant.name}.")
+    if g:
+        names = [o.name for o in db.scalars(select(Organization).where(Organization.group_id == g.id).order_by(Organization.name).limit(30))]
+        devices, sites = (db.scalar(select(func.count()).select_from(m).where(m.group_id == g.id)) for m in (NetworkDevice, Location))
+        team = [f"- {n.body} ({at(n.created_at)})" for n in db.scalars(select(Note).where(Note.group_id == g.id, Note.scope == "organization", Note.private.is_(False), Note.owner_id.is_distinct_from(user.id)).order_by(Note.id.desc()).limit(10))]
+        if names:
+            out.append("Organizations in your records: " + ", ".join(names))
+        if team:
+            out.append("Notes of your team:\n" + "\n".join(team))
+        out.append(f"Your network {g.name}: {count(devices, 'device')}, {count(sites, 'site')}" if devices or sites else f"No device is stored in {g.name} yet.")
+    if not new and not told:
+        out.insert(0, "You have not told me anything about your organization itself yet: what it does, who works there, where it is. Tell me, and I will ask whether to keep it.")
+    return "\n\n".join(out)
+
+
 def preferences(db: Session, owner: int, limit: int = 12) -> list[Note]:
     return [n for n in personal(db, owner) if n.category == "preference" or n.scope != "personal"][:limit]
 
 
-def said_before(db: Session, owner: int, q: str, local: datetime, before: int) -> str | None:
+def said_before(db: Session, owner: int, q: str, local: datetime, before: datetime) -> str | None:
     """What this person told, asked and had stored in a past time. The instructions belong to one person; the database shows them to nobody else."""
     if not words.TOLD.search(q):
         return None
     p = words.period(q, local)
-    where = [AgentTask.owner_id == owner, AgentTask.id < before]
+
+    def past(newest: bool, limit: int, *more):
+        """Tasks and messages in one line. A message that became a task is there as the task."""
+        def of(m, *w):
+            return db.scalars(select(m).where(m.owner_id == owner, m.created_at < before, *w, *(x(m) for x in more)).order_by(m.created_at.desc() if newest else m.created_at).limit(limit))
+        rows = sorted([*of(AgentTask), *of(AgentMessage, AgentMessage.task_id.is_(None))], key=lambda x: x.created_at, reverse=newest)[:limit]
+        return rows[::-1] if newest else rows
     if p:
         a, b, name = p
-        where += [AgentTask.created_at >= a.astimezone(UTC), AgentTask.created_at < b.astimezone(UTC)]
-        rows = list(db.scalars(select(AgentTask).where(*where).order_by(AgentTask.id).limit(200)))
+        rows = past(False, 200, lambda m: m.created_at >= a.astimezone(UTC), lambda m: m.created_at < b.astimezone(UTC))
         kept = list(db.scalars(select(Note).where(Note.owner_id == owner, Note.created_at >= a.astimezone(UTC), Note.created_at < b.astimezone(UTC)).order_by(Note.id).limit(40)))
     else:
-        want = {w for w in re.findall(r"\w{4,}", q.lower())} - {"what", "tell", "told", "said", "about", "that", "have", "last", "previous", "conversation", "chat", "messages", "message", "instructions", "your", "bataya", "maine", "discuss", "earlier", "with"}
+        want = {w for w in re.findall(r"\w{4,}", q.lower())} - {"what", "tell", "told", "said", "about", "that", "have", "last", "previous", "conversation", "chat", "messages", "message", "instructions", "your", "bataya", "maine", "discuss", "earlier", "with", "previously", "before", "already", "until"}
         if want:
             return None  # a subject: the search in notes and records is better for it
-        rows, kept, name = list(reversed(list(db.scalars(select(AgentTask).where(*where).order_by(AgentTask.id.desc()).limit(10))))), [], "in our last messages"
+        rows, kept, name = past(True, 10), [], "in our last messages"
     if not rows and not kept:
         return f"I have no record of anything from you {name}."
     told = [t for t in rows if t.kind not in ("chat", "question", "help")]
@@ -519,7 +578,8 @@ def answer(db: Session, g: Group, owner: int, q: str) -> tuple[str, int | None] 
             rows = [n for n in rows if n.category == "preference" or n.scope != "personal"] or rows
         if narrow := {w.rstrip("s") for w in re.findall(r"\w{4,}", q.lower())} - {"what", "which", "about", "prefer", "preference", "like", "want", "know", "tell", "have", "said", "instruction", "favourite", "favorite", "mere", "bare", "kind", "type"}:
             rows = [n for n in rows if any(w in n.body.lower() for w in narrow)] or rows
-        return ("You told me:\n" + "\n".join(f"- {n.body} ({at(n.created_at)})" for n in rows[:20]) if rows else "You have not told me anything about yourself yet. Say for example: Remember that I prefer short reports."), None
+        open_ = [] if narrow else [f"- {x} (said just now, not saved yet)" for x in unsaved(db, owner)]
+        return ("You told me:\n" + "\n".join([*open_, *(f"- {n.body} ({at(n.created_at)})" for n in rows[:20])]) if rows or open_ else "You have not told me anything about yourself yet. Say for example: Remember that I prefer short reports."), None
     if re.search(r"\breminders?\b|\bwhat\b.*\b(?:do\s+i\s+have\s+to\s+do|is\s+due|to-?do)\b", q, re.I):
         rows = list(db.scalars(select(Reminder).where(Reminder.group_id == g.id, Reminder.status.in_(("pending", "due"))).order_by(Reminder.due_at).limit(30)))
         return ("Open reminders:\n" + "\n".join(f"- {r.title}: {at(r.due_at)}{'' if r.repeat == 'none' else ', ' + r.repeat}{', due now' if r.status == 'due' else ''}" for r in rows) if rows else "No reminder is open."), None

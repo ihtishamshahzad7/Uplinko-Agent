@@ -147,12 +147,13 @@ def test_the_next_model_answers_when_the_first_does_not(login, world, monkeypatc
     ollama.forget()
 
 
-def test_an_address_outside_must_be_named_as_external_and_gets_no_records(login, world):
+def test_an_address_outside_must_be_named_as_external_and_gets_no_records(login, world, monkeypatch):
     root = login("root")
+    monkeypatch.setattr(get_settings(), "ollama_url", "http://127.0.0.1:9")
     out = {"provider": "openai", "url": "https://api.example.com/v1", "model": "x"}
     assert "outside this network" in root.put("/api/system/ai", json={"models": [out]}).json()["detail"]
     assert root.put("/api/system/ai", json={"models": [out | {"external": True}]}).status_code == 200
-    with pytest.raises(ollama.AIError, match="No AI model on this server"):
+    with pytest.raises(ollama.AIError, match="127.0.0.1:9 is not running"):   # only the models of this server are asked
         ollama.chat([{"role": "user", "content": "Core-R1 is at 10.0.0.1"}])     # not marked as public, so it is not even tried
     ollama.forget()
 
@@ -160,7 +161,7 @@ def test_an_address_outside_must_be_named_as_external_and_gets_no_records(login,
 def test_benchmark_counts_right_and_wrong_answers(monkeypatch):
     """SIMULATED model that always returns the same plan: only the cases that this plan fits are counted as right."""
     plan = json.dumps({"understood": "", "steps": [{"tool": "create_group", "name": "KT", "code": "MSG009", "description": "TP Support", "location": "Sargodha"}]})
-    def chat(messages, tools=None, schema=None, public=False):
+    def chat(messages, tools=None, schema=None, **_):
         return {"content": plan} if schema else {"content": "", "tool_calls": [{"function": {"name": "diagnose"}}]}
     monkeypatch.setattr(ollama, "chat", chat)
     monkeypatch.setattr(benchmark.planner, "chat", chat)

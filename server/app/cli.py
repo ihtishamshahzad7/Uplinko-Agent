@@ -61,15 +61,15 @@ def download_voice() -> int:
     return 0
 
 
-def benchmark(models: str) -> int:
+def benchmark(models: str, select: bool, threads: str) -> int:
     from .ai_engine.benchmark import main as run
-    return run([m.strip() for m in models.split(",") if m.strip()])
+    return run([m.strip() for m in models.split(",") if m.strip()], select, [int(n) for n in threads.split(",") if n.strip()])
 
 
 def ai_models() -> int:
     """Names of the models on this server's own AI service that an administrator chose."""
     from .ai_engine.ollama import config
-    print("\n".join(m["model"] for m in config()["models"] if m["provider"] == "ollama" and m["url"] == get_settings().ollama_url))
+    print("\n".join(m["model"] for m in [*config()["models"], *([config()["fast"]] if config()["fast"] else [])] if m["provider"] == "ollama" and m["url"] == get_settings().ollama_url))
     return 0
 
 
@@ -106,7 +106,11 @@ def main() -> int:
     t.add_argument("file")
     b = sub.add_parser("benchmark", help="test language models with the real prompts")
     b.add_argument("--models", default="", help="names, separated by commas; empty: as the program uses them")
+    b.add_argument("--select", action="store_true", help="end with a line that names the best models")
+    b.add_argument("--threads", default="", help="numbers of threads to compare, separated by commas")
     sub.add_parser("ai-models")
+    a = sub.add_parser("test-ai", help="acceptance tests of the assistant with the real model and database")
+    a.add_argument("--part", choices=["first", "restarted", "all"], default="all")
     sub.add_parser("openapi", help="print the API description")
     d = sub.add_parser("redact-secrets", help="find passwords and keys in stored text; --apply takes them out")
     d.add_argument("--apply", action="store_true")
@@ -123,7 +127,10 @@ def main() -> int:
     if args.cmd == "download-voice-model":
         return download_voice()
     if args.cmd == "benchmark":
-        return benchmark(args.models)
+        return benchmark(args.models, args.select, args.threads)
+    if args.cmd == "test-ai":
+        from .ai_engine.acceptance import main as accept
+        return accept(args.part)
     if args.cmd == "ai-models":
         return ai_models()
     if args.cmd == "transcribe":

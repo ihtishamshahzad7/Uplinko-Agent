@@ -335,6 +335,7 @@ class AiModelIn(In):
 class AiIn(In):
     models: list[AiModelIn] = Field(max_length=6)
     embedding: str = Field("", max_length=120)
+    fast: str | None = Field(None, max_length=120)   # for conversation, on this server; "off" = the first model does it; left out (by older programs): unchanged
 
 
 class RestoreIn(In):

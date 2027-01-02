@@ -11,7 +11,7 @@ from ..transmission.service import find_interface
 from . import answers, links
 from .answers import at, count
 
-WHY = re.compile(r"\bwhy\b|\b(?:root\s+)?cause\b|\breason\b|\bdiagnos\w*|\btroubleshoot\w*|\banaly[sz]e\b|\bwhat(?:'s|\s+is|\s+went)?\s+(?:the\s+)?(?:wrong|problem|issue|matter)\b|\bhow\s+(?:do|can|to|should)\b.*\b(?:fix|solve|repair|resolve)\b|\b(?:fix|solve|resolve|repair)\b"
+WHY = re.compile(r"\bwhy\b|\b(?:root\s+)?cause\b|\breason\b|\bdiagnos\w*|\btroubleshoot\w*|\binvestigate\b|\blook\s+into\b|\banaly[sz]e\b|\bwhat(?:'s|\s+is|\s+went)?\s+(?:the\s+)?(?:wrong|problem|issue|matter)\b|\bhow\s+(?:do|can|to|should)\b.*\b(?:fix|solve|repair|resolve)\b|\b(?:fix|solve|resolve|repair)\b"
                  r"|\bwhat\s+should\s+i\s+(?:do|check)\b|\bnext\s+steps?\b|\bkyu?n\b|\bkyo?n\b|\bkya\s+(?:masla|problem|wajah)\b|\bmasla\b|\bthee?k\s+kar\w*|\bhal\s+kar\w*|\bslow\b|\bhealth\s+(?:check|report)\b", re.I)
 GOOD = ("HEALTHY", "DEGRADED")   # it answers
 LOGIN = re.compile(r"login|auth|password|denied|refused the user|credential|permission|not allowed", re.I)

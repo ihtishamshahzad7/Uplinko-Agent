@@ -425,7 +425,7 @@ def test_free_text_uses_the_model_but_only_literal_facts_are_stored(net, monkeyp
 def test_answer_without_a_lookup_is_marked_as_general_knowledge(net, monkeypatch):
     c, _ = net
     from app.core.config import get_settings
-    m = MockOllama({"content": "OSPF is a routing protocol."})
+    m = MockOllama({"content": "OSPF is a routing protocol."}, {"content": "OSPF is a routing protocol."})   # the first time it was told to use only the records, and did not
     monkeypatch.setattr(get_settings(), "ollama_url", m.url)
     monkeypatch.setattr(agent, "_model_ready", lambda: True)
     g = tell(c, "Create a new network called Core Network")["group_id"]

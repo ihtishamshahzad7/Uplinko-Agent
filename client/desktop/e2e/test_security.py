@@ -57,7 +57,7 @@ def test_two_factor(app):
     password(app)
     app.nav("Settings")
     app.click("Password, two-factor sign-in and sessions")
-    app.sees("Windows program 1.3.0")
+    app.sees("Windows program 1.5.0")
     app.sees("Unknown program")                      # the second session of these tests
     app.click("Turn on")
     app.fill("Your password", PW)

@@ -4,7 +4,7 @@
 Administrator and clients, one address and one port
 
 Browser ──HTTPS──> web (nginx, React) ──> api (FastAPI) ──> db (PostgreSQL, row-level security)
-                                            │  └──> ollama (qwen3:8b), not reachable from outside
+                                            │  └──> ollama (qwen3), not reachable from outside
                                             └── Faster-Whisper (in the api container)
 worker (monitoring) ──> db
        └── read-only: RouterOS API, SSH show commands, SNMP, ping ──> devices, over the host's routes and WireGuard
@@ -71,3 +71,9 @@ cd ../client/web && npm ci && npm test && npm run dev
 ```
 
 A new group-owned table needs a migration that also enables row-level security, as in `migrations/versions/0004_protocols_and_scheduler.py`.
+
+## Conversation and tasks (1.8.0)
+
+`POST /api/agent/messages` goes through nginx to the AI process. It stores one row in `agent_messages` and hands the message to the line of its person (`core/aiqueue.Lanes`), which is apart from the task runner. `services/chat.py` decides: talk (fast model), look (records, no model), keep (ask whether to remember), or task. Only the last one calls `agent.submit`, which creates a row in `agent_tasks` for the runner. The client follows the words at `/api/agent/messages/{id}/live`.
+
+Limits: 8 threads for conversations, 6 open messages per person; 8 tasks at a time, per person one change plus long collections, three together; one request at a time for each model, each model with its own share of the processors (`OLLAMA_FAST_THREADS`, `OLLAMA_NUM_THREAD`).

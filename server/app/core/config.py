@@ -26,10 +26,12 @@ class Settings(BaseSettings):
     service_role: str = "all"
 
     ollama_url: str = "http://ollama:11434"
-    ollama_model: str = "qwen3:8b"
-    ollama_timeout: int = 300
+    ollama_model: str = "qwen3:4b-instruct"        # plans, answers questions about records, explains
+    ollama_fast_model: str = "qwen3:1.7b"           # talks and sorts messages; "off" = the other model does it
+    ollama_timeout: int = 120               # seconds without a sign of life from the model
     ollama_num_ctx: int = 8192
     ollama_num_thread: int = 0                # 0 = let Ollama decide
+    ollama_fast_threads: int = 0             # of the model for conversation. Together not more than there are processors: otherwise a greeting waits for seconds while the other model plans
     embedding_model: str = "bge-m3"          # search by meaning; understands more than 100 languages
 
     whisper_model: str = "small"

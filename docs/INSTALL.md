@@ -90,10 +90,10 @@ On a new server, install first, then add `--key-file /path/to/the/old/backup.key
 
 Edit `/etc/uplinko-agent/uplinko.env`, then run `sudo uplinko-agent start`. After changing a model name, run `sudo uplinko-agent models`.
 
-- AI too slow: `OLLAMA_MODEL=qwen3:4b`, or raise `AI_CPUS`.
+- AI too slow: `sudo uplinko-agent test-ai` shows where the time goes, `sudo uplinko-agent benchmark --choose` finds the best models for this server, `sudo uplinko-agent tune` fits memory and threads again (for example after the server got more). `AI_TUNED=off` keeps settings made by hand.
 - Speech not accurate enough: `WHISPER_MODEL=medium` or `large-v3`. Compare with `sudo uplinko-agent test-voice recording.m4a`, which also prints the time taken. Do not use a `turbo` model: the text is always English, and turbo cannot translate other languages.
 - Monitoring intervals and limits are set in the web page under Settings, for each network.
-- `sudo uplinko-agent benchmark --models qwen3:8b,qwen3:14b` tests AI models with 38 cases and prints right, wrong and the time.
+- `sudo uplinko-agent benchmark --models qwen3:1.7b,qwen3:4b-instruct` tests AI models with 38 cases and prints right, wrong and the time.
 - Which models are used, and in which order, is set in the program under Settings, AI models.
 - `EMBEDDING_MODEL=off` turns the search by meaning off.
 - LibreNMS: set `LIBRENMS_URL` and a read-only `LIBRENMS_TOKEN`. Its device status is then shown as extra evidence.

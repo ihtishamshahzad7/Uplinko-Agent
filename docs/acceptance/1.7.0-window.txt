@@ -1,0 +1,17 @@
+> Hi
+  in the window: first words after 0.8 s, complete after 1.4 s, 5 stages seen
+  Hi! Let me know if you need assistance with anything.
+> I am fine, how about you?
+  in the window: first words after 1.2 s, complete after 1.9 s, 6 stages seen
+  I'm here! How can I assist you today?
+> Explain what a VLAN is in simple words
+  in the window: first words after 1.4 s, complete after 3.1 s, 14 stages seen
+  A VLAN is a way to divide a network into multiple subnets, so that traffic can flow between different parts of the network without interfering with each other.
+> Create a group called KT
+  in the window: first words after 0.3 s, complete after 0.3 s, 1 stages seen
+  Created group KT
+- Name: KT
+- Network: Core Network
+> What do you know about my network?
+  in the window: first words after 0.3 s, complete after 0.3 s, 1 stages seen
+  Nothing is stored in Core Network yet. Tell me a device, for example: Add MikroTik router Core-R1 at 10.0.0.1, and then its API login

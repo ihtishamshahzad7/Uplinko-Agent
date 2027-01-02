@@ -185,7 +185,7 @@ def test_g_another_person_sees_neither_memory_nor_network(app):
         for q, secret in (("What kind of reports do I prefer?", "clear explanations"), ("Show group KT", "MSG009")):
             app.fill("Instruction", q)
             app.click("Send")
-            app.until(lambda w=q: w in (last := app.d.execute_script("return [...document.querySelectorAll('ol[aria-label=Instructions]>li')].at(-1).innerText")) and "Source:" in last, "answer")
+            app.until(lambda w=q: w in (last := app.d.execute_script("return [...document.querySelectorAll('ol[aria-label=Conversation]>li')].at(-1).innerText")) and "Source:" in last, "answer")
             body = app.text()
             assert ("Code: MSG009" in body) == sees if secret == "MSG009" else secret not in body, body[-800:]  # noqa: S105
         app.shot(f"assistant-g-{user}")

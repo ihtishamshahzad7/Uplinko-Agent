@@ -29,8 +29,9 @@ case $cmd in
     pw=$(openssl rand -base64 15 | tr '+/' 'xy')
     printf '%s\n' "$pw" | compose exec -T api python -m app.cli create-admin --username "${1:-admin}"
     echo "Temporary password: $pw" ;;
-  benchmark)
-    compose exec -T api python -m app.cli benchmark "$@" ;;
+  benchmark) exec bash "$S/benchmark.sh" "$@" ;;
+  test-ai) exec bash "$S/test-ai.sh" ;;
+  tune) tune_ai force; compose up -d ;;
   test-voice)
     f=${1:?Give an audio file}
     compose exec -T api sh -c 'cat > /tmp/audio && python -m app.cli transcribe /tmp/audio; rm -f /tmp/audio' < "$f" ;;
@@ -47,7 +48,10 @@ sudo uplinko-agent COMMAND
   rollback                   go back to the version before the last upgrade, with the records of today
   reset-admin [USERNAME]     new temporary administrator password
   reset-two-factor USERNAME  turn two-factor sign-in off for somebody who lost the phone
-  benchmark [--models A,B]   test AI models on this server: understanding, Urdu, planning, tools, speed
+  test-ai                    acceptance tests of the Agent with the real model: answers, database, speed
+  benchmark [--models A,B]   measure AI models on this server: speed, understanding, Urdu, planning, tools
+  benchmark --choose         compare small models, then use the best ones
+  tune                       fit memory, threads and models to this server again
   test-voice FILE            transcribe a recording and show how long it took
   client-access              address and fingerprint for the Windows program
   wireguard                  manage this server's own tunnel interface

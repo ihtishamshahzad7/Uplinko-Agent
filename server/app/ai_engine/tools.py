@@ -472,6 +472,21 @@ def specs() -> list[dict]:
     return out
 
 
+# For the Agent page. Thirty descriptions are 3000 words that a model on a processor reads for a minute; these cover what a question there can need.
+FEW = {"search_information": "Search notes, documents and records for words", "get_device_card": "Everything stored about one device", "diagnose": "Why a device or the network is down or slow: findings, cause, next checks",
+       "list_groups": "Groups and sites with their devices", "list_registered": "Registered services, people, incidents and other records", "get_client_details": "One customer with its transmissions",
+       "check_failover": "Whether the backup of a customer works", "get_open_alerts": "Current outages and affected customers", "get_interface_traffic": "Traffic of a port"}
+
+
+def few() -> list[dict]:
+    """The same tools with short descriptions."""
+    def plain(x):
+        if isinstance(x, dict):
+            return {k: plain(v) for k, v in x.items() if k not in ("title", "description", "default", "maxLength", "additionalProperties") or isinstance(v, dict) and k in ("title", "description")}
+        return [plain(v) for v in x] if isinstance(x, list) else x
+    return [{"type": "function", "function": {"name": f["function"]["name"], "description": FEW[f["function"]["name"]], "parameters": plain(f["function"]["parameters"])}} for f in specs() if f["function"]["name"] in FEW]
+
+
 def call(ctx: Ctx, name: str, args: Any) -> dict:
     check_group(ctx.db, ctx.user, ctx.group_id)
     entry = REGISTRY.get(name)

@@ -143,7 +143,7 @@ No real network hardware was used. Model `small` is the starting value for speec
 
 1. `sudo uplinko-agent status`: no `FAIL`.
 2. `sudo reboot`: the page returns by itself.
-3. `sudo uplinko-agent benchmark`: note seconds and tokens per second. If extraction takes longer than about two minutes, use `OLLAMA_MODEL=qwen3:4b`.
+3. `sudo uplinko-agent benchmark`: note seconds and tokens per second. If extraction takes longer than about two minutes, compare others with `benchmark --choose`, or use `OLLAMA_MODEL=qwen3:4b`.
 4. Record ten real descriptions. Compare `sudo uplinko-agent test-voice FILE ur` with `WHISPER_MODEL=small`, `medium` and `large-v3-turbo`.
 5. Add one MikroTik. *Read device now* must match WinBox (interfaces, VLANs, version).
 6. Add one Cisco switch and compare with `show interfaces status` and `show vlan brief`.

@@ -722,9 +722,27 @@ class AgentTask(Owned, Base):
     result: Mapped[dict[str, Any]] = mapped_column(default=dict)
     document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
     attempts: Mapped[int] = mapped_column(default=0)
+    lane: Mapped[str] = mapped_column(String(8), default="work")            # long: it reads devices for minutes, so other work of the same person may run beside it
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     lease_until: Mapped[datetime | None]
+
+
+class AgentMessage(Owned, Base):
+    """One message of a conversation and its answer. It is no job: nothing takes it up, nothing waits for it, and it never appears among the tasks.
+
+    If the words ask for real work, a task is created for it and task_id says which. Only the person who wrote it can read it (database policy)."""
+    __tablename__ = "agent_messages"
+    __table_args__ = (Index("ix_agent_messages_owner_id_id", "owner_id", "id"),)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    instruction: Mapped[str] = mapped_column(Text)                          # never contains the passwords that were in it
+    status: Mapped[str] = mapped_column(String(10), default="answering")    # answering, answered, failed, cancelled; task = handed over
+    kind: Mapped[str] = mapped_column(String(12), default="")               # chat, question, keep, task
+    answer: Mapped[str] = mapped_column(Text, default="")
+    pending: Mapped[dict[str, Any]] = mapped_column(default=dict)           # a question that is still open
+    result: Mapped[dict[str, Any]] = mapped_column(default=dict)            # sources, choices, and the measured times
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("agent_tasks.id", ondelete="CASCADE"), index=True)
+    finished_at: Mapped[datetime | None]
 
 
 class DeviceGroup(Owned, Base):

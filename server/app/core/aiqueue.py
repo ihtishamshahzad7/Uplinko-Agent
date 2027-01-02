@@ -2,13 +2,17 @@
 
 The models work on one request at a time. The line is fair: each person has at most a few places, and the people who wait take turns, so
 that many questions of one person never stand in front of the single question of another."""
+import logging
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 from fastapi import HTTPException
+
+log = logging.getLogger("uplinko.agent")
 
 
 class FairQueue:
@@ -32,8 +36,10 @@ class FairQueue:
             del self._waiting[user]
 
     @contextmanager
-    def turn(self, user: int) -> Iterator[None]:
-        ticket, until = object(), time.monotonic() + self.max_wait
+    def turn(self, user: int) -> Iterator[float]:
+        """Gives the seconds that were waited, so that waiting and thinking can be told apart."""
+        ticket, came = object(), time.monotonic()
+        until = came + self.max_wait
         with self._cond:
             if self._mine.get(user, 0) >= self.per_user:
                 raise HTTPException(429, f"{self.per_user} of your requests are already waiting for {self.what}. Wait for an answer, then try again.")
@@ -53,7 +59,7 @@ class FairQueue:
             self._running += 1
             self._cond.notify_all()
         try:
-            yield
+            yield t - came
         finally:
             with self._cond:
                 self._running -= 1
@@ -71,5 +77,45 @@ class FairQueue:
 
 
 # Together fewer places than the process has threads (40), so that it can always answer "busy".
-model = FairQueue("the AI", total=24)
+model = FairQueue("the AI", total=16)
+fast = FairQueue("the AI", total=16, max_wait=90)   # conversation: a line of its own, so that a greeting does not wait behind a long plan
+
+
+class Lanes:
+    """Threads for conversations. What one person writes is answered in the order in which it was written; different people do not wait for each other.
+
+    It is not the line of the tasks: a network collection that runs for ten minutes takes no place here."""
+
+    def __init__(self, threads: int = 8, per_user: int = 6):
+        self.pool, self.per_user = ThreadPoolExecutor(threads, thread_name_prefix="talk"), per_user
+        self._lock, self._lines = threading.Lock(), {}
+
+    def put(self, user: int, work: Callable[[], None]) -> None:
+        with self._lock:
+            if len(line := self._lines.setdefault(user, deque())) >= self.per_user:
+                raise HTTPException(429, f"{self.per_user} of your messages are not answered yet. Wait for an answer, then go on.")
+            line.append(work)
+            if len(line) == 1:
+                self.pool.submit(self._run, user)
+
+    def _run(self, user: int) -> None:
+        with self._lock:
+            work = self._lines[user][0]
+        try:
+            work()
+        except Exception:
+            log.exception("A message was not answered")
+        with self._lock:
+            self._lines[user].popleft()
+            if self._lines[user]:
+                self.pool.submit(self._run, user)   # at the end of the line of the pool, so that one person with many messages does not keep a thread
+            else:
+                del self._lines[user]
+
+    def state(self) -> dict[str, int]:
+        with self._lock:
+            return {"running": len(self._lines), "waiting": sum(len(x) - 1 for x in self._lines.values())}
+
+
+talk = Lanes()
 speech = FairQueue("speech recognition", total=8)
