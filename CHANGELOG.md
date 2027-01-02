@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.8.1 (2027-01-03)
+
+Server only; the Windows client stays at 1.5.0. No migration.
+
+- **The installer, `status`, `test-ai` and `benchmark --choose` say when the processor of the server lacks AVX2 and FMA**, and where to switch them on in Proxmox and VMware. Without them a model reads about 9 times and writes about 4 times more slowly (measured)
+- In a conversation the model reads only what is new: facts stand before the conversation, the clock is given only when it is asked for, and the beginning of a long conversation no longer moves with every message
+- The first loading of the models is not given up after 120 seconds and begun again
+- A large model of an earlier version is taken out of the memory at the start
+- Corrected: "Collect my network information" went to another network if that one had the name "My network". It now means the open one
+
 ## 1.8.0 (2027-01-02)
 
 **Conversation is no longer a job.** Migration 0010 adds the table `agent_messages` and one column; nothing that is stored is changed, and earlier conversation is still shown. Contains everything of 1.7.0, which was not published.

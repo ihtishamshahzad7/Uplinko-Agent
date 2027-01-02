@@ -1,4 +1,18 @@
-# Status of server 1.8.0 with Windows program 1.5.0
+# Status of server 1.8.1 with Windows program 1.5.0
+
+## The processor decides the speed (1.8.1)
+
+The first report from a real server (16 virtual processors of the type "QEMU Virtual CPU") was correct in 8 of 8 tests but too slow in 4: 12.8 s until the first words of a short talk. That virtual processor does not pass on AVX2 and FMA. The same test here, same model, 2 cores, only these instructions switched off and on:
+
+| | Without AVX2 | With AVX2 |
+|---|---:|---:|
+| The model reads | 16 tokens/s | 146 tokens/s |
+| The model writes | 3.6 tokens/s | 13.7 tokens/s |
+| "I am fine, how about you?", first words | 9.7 s | 1.7 s |
+| Instruction in free words | 28.8 s | 7.1 s |
+| Within the time targets | 5 of 8 | 8 of 8 |
+
+Full outputs: [without](acceptance/1.8.1-without-avx2.txt), [with](acceptance/1.8.1-with-avx2.txt). Not tested: the same change on the real server.
 
 ## Conversation apart from work (1.8.0)
 
@@ -122,8 +136,8 @@ In the real Windows program (built for Linux) against the real server with TLS a
 Upgrade from 1.4.0, keeps all data (migration `0007` adds two tables and some columns):
 
 ```bash
-cd ~ && git clone --branch v1.8.0 https://github.com/ihtishamshahzad7/Uplinko-Agent uplinko-1.8.0
-cd uplinko-1.8.0 && sudo bash scripts/upgrade.sh
+cd ~ && git clone --branch v1.8.1 https://github.com/ihtishamshahzad7/Uplinko-Agent uplinko-1.8.1
+cd uplinko-1.8.1 && sudo bash scripts/upgrade.sh
 sudo uplinko-agent models        # AI, search and speech models, about 7 GB, only what is missing
 ```
 

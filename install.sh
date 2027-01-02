@@ -60,6 +60,7 @@ else ok "$PRETTY_NAME"; fi
 CPUS=$(nproc); RAM=$(awk '/MemTotal/{printf "%d", $2/1048576 + 0.5}' /proc/meminfo); DISK=$(df --output=avail -BG /opt | tail -n1 | tr -dc 0-9)
 echo "    $CPUS CPU cores, ${RAM} GB memory, ${DISK} GB free disk"
 if ((RAM < 8)); then warn "Less than 8 GB memory: only the small AI model fits, so planning will be weaker."; fi
+cpu_ok || cpu_advice
 if [[ ! -d $APP_DIR ]] && ((DISK < 25)); then die "At least 25 GB of free disk space is needed."; fi
 
 [[ -f $ENV_FILE ]] && OLD=1 || OLD=0

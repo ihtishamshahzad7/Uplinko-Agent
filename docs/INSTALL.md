@@ -90,6 +90,7 @@ On a new server, install first, then add `--key-file /path/to/the/old/backup.key
 
 Edit `/etc/uplinko-agent/uplinko.env`, then run `sudo uplinko-agent start`. After changing a model name, run `sudo uplinko-agent models`.
 
+- AI too slow in a virtual machine: `grep -c avx2 /proc/cpuinfo` must not be 0. In Proxmox set the processor type of the VM to `host`, shut it down and start it.
 - AI too slow: `sudo uplinko-agent test-ai` shows where the time goes, `sudo uplinko-agent benchmark --choose` finds the best models for this server, `sudo uplinko-agent tune` fits memory and threads again (for example after the server got more). `AI_TUNED=off` keeps settings made by hand.
 - Speech not accurate enough: `WHISPER_MODEL=medium` or `large-v3`. Compare with `sudo uplinko-agent test-voice recording.m4a`, which also prints the time taken. Do not use a `turbo` model: the text is always English, and turbo cannot translate other languages.
 - Monitoring intervals and limits are set in the web page under Settings, for each network.

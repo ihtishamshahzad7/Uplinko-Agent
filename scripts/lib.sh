@@ -89,3 +89,13 @@ T
   TUNED=$changed
 }
 TUNED=0
+# Language models need the AVX2 instructions of the processor. A virtual machine has them only if its settings pass them on.
+cpu_ok() { grep -qw avx2 /proc/cpuinfo && grep -qw fma /proc/cpuinfo; }
+cpu_advice() {
+  warn "This server does not offer the processor instructions AVX2 and FMA: $(lscpu | sed -n 's/^Model name: *//p' | head -n1)"
+  echo "             AI answers take about 4 to 9 times as long without them. Nothing in Uplinko Agent can replace them."
+  if systemd-detect-virt -q --vm 2>/dev/null; then
+    echo "             Proxmox: VM > Hardware > Processors > Type: host, then shut the VM down and start it (a reboot from inside is not enough)."
+    echo "             VMware ESXi: shut the VM down, upgrade its hardware version, and switch off EVC or raise its level."
+  fi
+}

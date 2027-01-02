@@ -244,6 +244,8 @@ def choose_group(db: Session, user: User, text: str, group_id: int | None) -> tu
         raise HTTPException(404, "Group not found")
     text = words.without_greeting(text)
     name, new = intake.network_name(text, [g.name for g in visible])
+    if here and not new and norm(name or "") == norm("My network") and not re.search(r"\b(?:called|named|network\s+my\s+network|[\"'“]my\s+network)", text, re.I):
+        return here, ""  # "collect my network information" means the one that is open, also if another one has the name "My network"
     if here and name and not new and assistant.find(db, here.id, DeviceGroup, name):
         return here, ""  # a group inside the open network has this name
     if name:
@@ -542,9 +544,14 @@ def _no_model(job: Job) -> str:
     return "the AI service on the server is not running or cannot be reached. Check it with: sudo uplinko-agent status, and sudo uplinko-agent logs ollama"
 
 
-def _facts(job: Job, text: str) -> str:
-    """What the model may know in a conversation. Short, because every word of it has to be read before the first word of the answer. No password is in any of it."""
-    db, u = job.db, job.user
+_CLOCK = re.compile(r"\b(?:time|clock|hours?|minutes?|now|late|early|waqt|ba[jg]e|baj)\b", re.I)
+
+
+def _facts(job: Job, text: str) -> tuple[str, str]:
+    """(what stays the same from one message to the next, what belongs to this message only). No password is in any of it.
+
+    The first part stands before the conversation, so the model reads it once. Every word of the second one is read before the first word of the answer."""
+    db, u, extra = job.db, job.user, []
     out = [f"The person: {u.full_name or u.username}, {u.role.name}" + (f", of {u.tenant.name}" if u.tenant else "")]
     if mine := assistant.personal(db, u.id)[:8]:
         out.append("What the person told about itself: " + "; ".join(redact(n.body)[:140] for n in mine))
@@ -558,28 +565,33 @@ def _facts(job: Job, text: str) -> str:
         if down := [d.name for d in devices if d.status == "DOWN"]:
             out.append(f"Down now: {', '.join(down[:6])}")
         if not words.talk(text) and (found := _notes(db, job.g.id, text, exact=True)):
-            out.append(f"Notes that may fit: {found[:500]}")
+            extra.append(f"Notes that may fit: {found[:400]}")
     due = list(db.scalars(select(Reminder).where(Reminder.owner_id == u.id, Reminder.status.in_(("pending", "due")), Reminder.due_at < now() + timedelta(days=1)).order_by(Reminder.due_at).limit(3)))
     if due:
         out.append("Reminders until tomorrow: " + "; ".join(f"{x.title} ({x.due_at.astimezone(job.local.tzinfo):%a %H:%M})" for x in due))
-    out.append(f"Local time: {job.local:%A %d %B %Y, %H:%M}")
-    return re.sub(r"\[\[([^\]]+)\]\]", lambda m: f"{datetime.fromisoformat(m[1]).astimezone(job.local.tzinfo):%d %b %H:%M}", "\n".join(out))
+    part = "night" if job.local.hour < 5 else "morning" if job.local.hour < 12 else "afternoon" if job.local.hour < 17 else "evening"
+    out.append(f"It is {job.local:%A %d %B %Y}, {part}")
+    if _CLOCK.search(text):
+        extra.append(f"Local time: {job.local:%H:%M}")
+    if not words.talk(text) and (work := next((t for t in job.memory.recent[:3] if t.kind not in ("chat", "keep", "help", "question")), None)):
+        extra.append(f"Work before this: {work.instruction[:160]} -> {(work.answer or '').strip().splitlines()[0][:120] if work.answer else work.status}")
+
+    def dated(lines: list[str]) -> str:
+        return re.sub(r"\[\[([^\]]+)\]\]", lambda m: f"{datetime.fromisoformat(m[1]).astimezone(job.local.tzinfo):%d %b %H:%M}", "\n".join(lines))
+    return dated(out), dated(extra)
 
 
-def _history(job: Job, n: int = 3, talk: str = "") -> list[dict]:
-    """The last messages. In a conversation (talk = the message) a report about work is only its first line: a model that reads it again tells it again.
-    Kind "help" is left out there: up to 1.5.0 it was a fixed text."""
-    out = []
-    for t in reversed(job.memory.recent[:n]):
-        said = re.sub(r"\[\[[^\]]*\]\]", "", t.answer or "")
-        if talk and t.kind not in ("chat", "keep"):
-            if t.status == "failed" or t.kind == "help" or words.talk(talk):
-                continue
-            said = said.strip().split("\n")[0][:160]
-        elif talk and t.status == "failed":
-            continue
-        out += [{"role": "user", "content": t.instruction[:300]}, {"role": "assistant", "content": said}]
-    return out
+def _spoken(job: Job) -> list[dict]:
+    """The conversation before this message. Its beginning moves only every few messages: if the oldest one fell out each time, the model would have to read all of it again each time."""
+    rows = job.memory.recent[:8]
+    if len(rows) == 8:
+        rows = rows[:next((n + 1 for n in range(7, 2, -1) if rows[n].id % 4 == 0), 4)]
+    return [m for t in reversed(rows) if t.kind in ("chat", "keep") and t.status != "failed"
+            for m in ({"role": "user", "content": t.instruction[:300]}, {"role": "assistant", "content": re.sub(r"\[\[[^\]]*\]\]", "", t.answer or "")[:400]})]
+
+
+def _history(job: Job, n: int = 3) -> list[dict]:
+    return [m for t in reversed(job.memory.recent[:n]) for m in ({"role": "user", "content": t.instruction[:300]}, {"role": "assistant", "content": re.sub(r"\[\[[^\]]*\]\]", "", t.answer or "")})]
 
 
 def _talk(job: Job, text: str, what: str = "") -> tuple[str, str]:
@@ -588,12 +600,12 @@ def _talk(job: Job, text: str, what: str = "") -> tuple[str, str]:
         job.ai_problem = "your account may not use the AI model"
     else:
         job.step("The AI model is answering")
-        facts, history = _facts(job, text), _history(job, 5, talk=text)
+        (facts, extra), history = _facts(job, text), _spoken(job)
         job.db.commit()
         try:
             with aiqueue.fast.turn(job.user.id) as waited:
                 job.waited += waited
-                a = chat_agent.converse(job.user.full_name or job.user.username, facts, text, history, what, _show(job))
+                a = chat_agent.converse(job.user.full_name or job.user.username, facts, text, history, "\n\n".join(x for x in (extra, what) if x), _show(job))
             job.sources.add(f"AI model {a['model']}")
             job.done()
             return "answered", a["answer"]
@@ -1549,6 +1561,7 @@ class Runner:
         """Keeps the models loaded: at the start, after a restart of the AI service, and after a change of the models."""
         warmed: frozenset | None = None
         too_large: frozenset = frozenset()
+        ollama.release_others()
         while not self.stop.is_set():
             try:
                 if (here := ollama.loaded()) is None:

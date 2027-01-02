@@ -6,6 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need_root; need_install
 if [[ ${1:-} != --choose ]]; then exec docker exec uplinko-agent-ai-1 python -m app.cli benchmark "$@"; fi
 shift
+cpu_ok || cpu_advice
 candidates=qwen3:1.7b,qwen3:4b-instruct
 while (($#)); do case $1 in
   --add) candidates+=",${2:?Give the names of more models}"; shift 2 ;;

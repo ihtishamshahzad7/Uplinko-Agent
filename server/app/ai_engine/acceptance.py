@@ -148,7 +148,7 @@ def run(place: Place, part: str = "") -> list[dict]:
 
     def collected(db, r):
         n = len(db.scalars(select(NetworkDevice.id).where(NetworkDevice.group_id == place.group)).all())
-        return r["status"] in ("completed", "partial") and r["kind"] == "collect" and len(r["steps"]) >= 2, f"{len(r['steps'])} steps shown while it ran; {n} devices; no address is stored for them, so none was contacted"
+        return r["status"] in ("completed", "partial") and r["kind"] == "collect" and "no devices yet" not in r["answer"] and len(r["steps"]) >= 2, f"{len(r['steps'])} steps shown while it ran; {n} devices; no address is stored for them, so none was contacted"
 
     test("1. Greeting", "Hi", 2, True, talk)
     test("2. Conversation without planning", "I am fine, how about you?", 5, False, talk)

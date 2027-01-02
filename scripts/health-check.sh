@@ -16,6 +16,7 @@ port=$(setting HTTPS_PORT); bind=$(setting BIND_ADDRESS); [[ -n $bind && $bind !
 if curl -fsS --noproxy '*' --cacert "$ETC_DIR/certs/server.crt" --connect-to "::$bind:${port:-443}" --max-time 10 \
     "https://$(openssl x509 -in "$ETC_DIR/certs/server.crt" -noout -subject -nameopt multiline | sed -n 's/ *commonName *= //p'):${port:-443}/api/health" >/dev/null; then ok "HTTPS and API"
 else fail "HTTPS or API not answering"; fi
+cpu_ok || cpu_advice
 installed=$(compose exec -T ollama ollama list </dev/null 2>/dev/null | awk 'NR > 1 {print $1}')
 for k in OLLAMA_FAST_MODEL OLLAMA_MODEL; do
   m=$(setting $k); [[ -n $m && $m != off ]] || continue

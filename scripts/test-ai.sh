@@ -9,6 +9,7 @@ quiet() { grep -v ' INFO \| WARNING ' || true; }
 {
   echo "Uplinko Agent $(cat "$APP_DIR/VERSION"), $(date '+%Y-%m-%d %H:%M %Z')"
   echo "Server: $(nproc) processors ($(lscpu | sed -n 's/^Model name: *//p' | head -n1)), $(free -g | awk '/^Mem/{print $2 " GB memory, " $7 " GB free"} /^Swap/{print "swap in use: " $3 " GB"}' | paste -sd, -)"
+  cpu_ok || cpu_advice
   bad=0
   compose exec -T ai python -m app.cli test-ai --part first </dev/null 2>&1 | quiet || bad=1
   echo; echo "AI service under load: $(docker stats --no-stream --format 'processor {{.CPUPerc}}, memory {{.MemUsage}}' uplinko-agent-ollama-1)"

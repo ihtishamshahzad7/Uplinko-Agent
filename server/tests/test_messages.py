@@ -333,3 +333,35 @@ def test_a_request_is_never_taken_for_small_talk(here, model, words):  # noqa: F
     m.route = "keep"
     x = say(c, words, g)
     assert x["status"] == "task" and m.sorted == []
+
+
+def test_the_model_reads_only_what_is_new(here, model):  # noqa: F811
+    """On a slow processor each word that is read again costs a tenth of a second. What one request began with, the next one begins with."""
+    c, g = here
+    with system_session() as db:
+        db.execute(sql("DELETE FROM agent_tasks"))               # work before it would be mentioned
+        db.commit()
+    m = model(*[f"Answer {n}." for n in range(12)])
+    m.route = "talk"
+    for w in ("hello", "I had a long day", "how are you?", "nice, thank you"):
+        say(c, w, g)
+    sent = [[x["content"] for x in r["messages"]] for r in m.requests]
+    for a, b in zip(sent, sent[1:], strict=False):
+        assert b[:len(a)] == a and len(b) == len(a) + 2          # the same, then the answer, then the new message
+    assert ":" not in sent[0][1].splitlines()[-1]                # no clock in it
+    say(c, "what time is it?", g)
+    assert "Local time:" in m.requests[-1]["messages"][-2]["content"]
+    for n in range(7):                                           # a long conversation: its beginning moves now and then, not with each message
+        say(c, f"and then {n} more things happened", g)
+    starts = [[x["content"] for x in r["messages"]][2] for r in m.requests[5:]]
+    assert sum(a != b for a, b in zip(starts, starts[1:], strict=False)) <= 3
+
+
+def test_my_network_means_the_open_one(net, model):  # noqa: F811
+    """On the real server "Collect my network information" went to another network that had the name "My network"."""
+    c, _ = net
+    tell(c, ADD)                                                 # creates "My network"
+    g = tell(c, "Create a new network called Core Network")["group_id"]
+    x = say(c, "Collect my network information", g)
+    assert x["task"]["group"] == "Core Network"
+    assert say(c, "Collect the network called My network", g)["task"]["group"] == "My network"

@@ -126,6 +126,27 @@ def one(m: dict, messages: list[dict], tools: list[dict] | None = None, schema: 
     return (_ollama if m["provider"] == "ollama" else _openai)(m, messages, tools, schema, on_text, limit, temperature)
 
 
+patience: contextvars.ContextVar[int | None] = contextvars.ContextVar("ai_patience", default=None)    # seconds without a sign of life, where more than usual is right
+
+
+def _wait() -> httpx.Timeout:
+    return httpx.Timeout(patience.get() or get_settings().ollama_timeout, connect=5)
+
+
+def release_others() -> None:
+    """At the start: a large model of an earlier version may still fill the memory that the chosen ones need."""
+    c = config()
+    for m in [x for x in _order(True) if x["provider"] == "ollama" and not x["external"]][:1]:
+        keep = {n.removesuffix(":latest") for n in (*(x["model"] for x in _order(True)), c["embedding"]) if n}
+        try:
+            for x in httpx.get(m["url"].rstrip("/") + "/api/ps", timeout=4).json().get("models", []):
+                if x["name"].removesuffix(":latest") not in keep:
+                    httpx.post(m["url"].rstrip("/") + "/api/generate", json={"model": x["name"], "keep_alive": 0}, timeout=30)
+                    log.info("AI model %s is not used any more and was taken out of the memory", x["name"])
+        except (httpx.HTTPError, ValueError, KeyError):
+            pass
+
+
 def _failure(m: dict, status: int, text: str = "") -> AIError:
     if status == 404:
         return AIError(f"The AI model {m['model']} is not installed. Run: sudo uplinko-agent models")
@@ -138,13 +159,13 @@ def _failure(m: dict, status: int, text: str = "") -> AIError:
 
 def _lost(m: dict, e: httpx.HTTPError) -> AIError:
     if isinstance(e, httpx.TimeoutException):
-        return AIError(f"The AI model {m['model']} did not answer within {get_settings().ollama_timeout} seconds")
+        return AIError(f"The AI model {m['model']} did not answer within {patience.get() or get_settings().ollama_timeout} seconds")
     return AIError(f"The AI service at {urlsplit(m['url']).netloc} is not running or cannot be reached")
 
 
 def _post(m: dict, path: str, body: dict, headers: dict | None = None) -> dict:
     try:
-        r = httpx.post(m["url"].rstrip("/") + path, json=body, headers=headers, timeout=httpx.Timeout(get_settings().ollama_timeout, connect=5))
+        r = httpx.post(m["url"].rstrip("/") + path, json=body, headers=headers, timeout=_wait())
     except httpx.HTTPError as e:
         raise _lost(m, e) from e
     if r.status_code != 200:
@@ -174,7 +195,7 @@ def _ollama(m: dict, messages: list[dict], tools, schema, on_text=None, limit: i
         body["format"] = schema
     text, calls, thought, r, start, first = "", [], False, {}, time.monotonic(), None
     try:
-        with httpx.stream("POST", m["url"].rstrip("/") + "/api/chat", json=body, timeout=httpx.Timeout(get_settings().ollama_timeout, connect=5)) as resp:
+        with httpx.stream("POST", m["url"].rstrip("/") + "/api/chat", json=body, timeout=_wait()) as resp:
             if resp.status_code != 200:
                 resp.read()
                 raise _failure(m, resp.status_code, resp.text[:500])

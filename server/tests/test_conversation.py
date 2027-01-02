@@ -50,7 +50,7 @@ def test_1_conversation_goes_on_and_knows_the_person_and_the_network(net, model)
     m = model("Hello! Both devices are healthy.", "SW-1 is the switch.")
     tell(c, "hi", g)
     tell(c, "tell me a joke", g)
-    facts, second = m.requests[0]["messages"][-2]["content"], m.requests[1]["messages"]
+    facts, second = m.requests[0]["messages"][1]["content"], m.requests[1]["messages"]
     assert "I prefer short answers" in facts and "My network: 2 devices (1 router, 1 switch)" in facts and m.requests[0]["messages"][0] == second[0] and "Rtr-Pass-77x" not in json.dumps(m.requests)
     assert {"role": "user", "content": "hi"} in second and {"role": "assistant", "content": "Hello! Both devices are healthy."} in second
 
